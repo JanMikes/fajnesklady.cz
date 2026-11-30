@@ -227,10 +227,12 @@ class AtRiskContractCheckerTest extends KernelTestCase
 
         // Card-recurring contract with a live token: the availability guarantee
         // blocks its storage open-endedly, so it never frees up for others and
-        // its holder is never at risk.
-        $endDate = (new \DateTimeImmutable())->modify('+12 months');
-        $order = $this->createOrder($tenant, $storage, new \DateTimeImmutable(), $endDate, BillingMode::AUTO_RECURRING);
-        $contract = $this->createContract($order, $tenant, $storage, new \DateTimeImmutable(), $endDate);
+        // its holder is never at risk. Ends within the warning window so the
+        // guarantee (not the window) is what keeps it out.
+        $startDate = (new \DateTimeImmutable())->modify('-6 months');
+        $endDate = (new \DateTimeImmutable())->modify('+1 month');
+        $order = $this->createOrder($tenant, $storage, $startDate, $endDate, BillingMode::AUTO_RECURRING);
+        $contract = $this->createContract($order, $tenant, $storage, $startDate, $endDate);
         $contract->setRecurringPayment('gopay-parent-at-risk', null, $endDate);
 
         $this->entityManager->flush();
