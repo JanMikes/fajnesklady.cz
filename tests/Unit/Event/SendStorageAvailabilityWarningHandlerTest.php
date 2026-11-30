@@ -16,11 +16,14 @@ use App\Event\SendStorageAvailabilityWarningHandler;
 use App\Repository\OrderRepository;
 use App\Repository\UserRepository;
 use App\Service\AtRiskContractChecker;
+use App\Service\OrderStatusUrlGenerator;
 use App\Service\Place\PlaceAddressFormatter;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Psr\Clock\ClockInterface;
+use Symfony\Bridge\Twig\Mime\TemplatedEmail;
+use Symfony\Component\HttpFoundation\UriSigner;
 use Symfony\Component\Mailer\MailerInterface;
 use Symfony\Component\Mime\Email;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
@@ -50,12 +53,16 @@ class SendStorageAvailabilityWarningHandlerTest extends TestCase
             $this->userRepository,
             $this->atRiskContractChecker,
             $this->mailer,
-            $this->urlGenerator,
+            new OrderStatusUrlGenerator($this->urlGenerator, new UriSigner('test-secret')),
             new PlaceAddressFormatter(),
             $this->clock,
         );
 
-        $this->urlGenerator->method('generate')->willReturn('https://example.com/portal');
+        $this->urlGenerator->method('generate')->willReturnCallback(
+            static fn (string $name, array $params): string => 'public_contract_prolong' === $name
+                ? 'https://example.com/smlouva/'.$params['contractId'].'/prodlouzit'
+                : 'https://example.com/'.$name,
+        );
     }
 
     public function testNoAtRiskContractsNoEmailsSent(): void
@@ -146,6 +153,15 @@ class SendStorageAvailabilityWarningHandlerTest extends TestCase
         $this->assertSame('tenant@example.com', $tenantEmail->getTo()[0]->getAddress());
         $this->assertNotNull($tenantEmail->getSubject());
         $this->assertStringContainsString('Váš typ skladu je žádaný', $tenantEmail->getSubject());
+
+        // The CTA must lead straight to this contract's (signed) prolongation
+        // page, not the generic portal dashboard.
+        $this->assertInstanceOf(TemplatedEmail::class, $tenantEmail);
+        $prolongUrl = $tenantEmail->getContext()['prolongUrl'];
+        $this->assertIsString($prolongUrl);
+        $this->assertStringStartsWith('https://example.com/smlouva/'.$contract->id->toRfc4122().'/prodlouzit?', $prolongUrl);
+        $this->assertStringContainsString('_hash=', $prolongUrl);
+        $this->assertArrayNotHasKey('portalUrl', $tenantEmail->getContext());
 
         // Second email should be to the admin
         $adminEmail = $sentEmails[1];

@@ -9,13 +9,13 @@ use App\Enum\UserRole;
 use App\Repository\OrderRepository;
 use App\Repository\UserRepository;
 use App\Service\AtRiskContractChecker;
+use App\Service\OrderStatusUrlGenerator;
 use App\Service\Place\PlaceAddressFormatter;
 use Psr\Clock\ClockInterface;
 use Symfony\Bridge\Twig\Mime\TemplatedEmail;
 use Symfony\Component\Mailer\MailerInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Mime\Address;
-use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 #[AsMessageHandler]
 final readonly class SendStorageAvailabilityWarningHandler
@@ -25,7 +25,7 @@ final readonly class SendStorageAvailabilityWarningHandler
         private UserRepository $userRepository,
         private AtRiskContractChecker $atRiskContractChecker,
         private MailerInterface $mailer,
-        private UrlGeneratorInterface $urlGenerator,
+        private OrderStatusUrlGenerator $statusUrlGenerator,
         private PlaceAddressFormatter $addressFormatter,
         private ClockInterface $clock,
     ) {
@@ -67,11 +67,10 @@ final readonly class SendStorageAvailabilityWarningHandler
         $storageType = $storage->storageType;
         $place = $storage->getPlace();
 
-        $portalUrl = $this->urlGenerator->generate(
-            'portal_dashboard',
-            [],
-            UrlGeneratorInterface::ABSOLUTE_URL
-        );
+        // Signed link straight to this contract's prolongation page (spec 077),
+        // same as the expiration reminder — the e-mail asks the tenant to
+        // extend, so it must not dump them on the generic portal dashboard.
+        $prolongUrl = $this->statusUrlGenerator->generateProlongation($contract);
 
         $email = (new TemplatedEmail())
             ->from(new Address('noreply@fajnesklady.cz', 'Fajnesklady.cz'))
@@ -86,7 +85,7 @@ final readonly class SendStorageAvailabilityWarningHandler
                 'storageTypeName' => $storageType->name,
                 'storageNumber' => $storage->number,
                 'endDate' => $contract->endDate->format('d.m.Y'),
-                'portalUrl' => $portalUrl,
+                'prolongUrl' => $prolongUrl,
             ]);
         $email->getHeaders()->addTextHeader('X-Order-Id', $contract->order->id->toRfc4122());
 
