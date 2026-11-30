@@ -1142,12 +1142,12 @@ class ContractRepository
     }
 
     /**
-     * Find LIMITED contracts for a storage type that end in the future.
+     * Find LIMITED contracts for a storage type that end after $now and no later than $endsBy.
      * LIMITED contracts have an end date (unlimited contracts have NULL end date).
      *
      * @return Contract[]
      */
-    public function findLimitedByStorageType(StorageType $storageType, \DateTimeImmutable $now): array
+    public function findLimitedByStorageTypeEndingBetween(StorageType $storageType, \DateTimeImmutable $now, \DateTimeImmutable $endsBy): array
     {
         return $this->entityManager->createQueryBuilder()
             ->select('c')
@@ -1157,8 +1157,10 @@ class ContractRepository
             ->andWhere('c.terminatedAt IS NULL')
             ->andWhere('c.endDate IS NOT NULL')
             ->andWhere('c.endDate > :now')
+            ->andWhere('c.endDate <= :endsBy')
             ->setParameter('storageType', $storageType)
             ->setParameter('now', $now)
+            ->setParameter('endsBy', $endsBy)
             ->orderBy('c.endDate', 'ASC')
             ->getQuery()
             ->getResult();

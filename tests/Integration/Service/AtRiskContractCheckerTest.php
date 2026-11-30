@@ -13,6 +13,7 @@ use App\Entity\User;
 use App\Enum\BillingMode;
 use App\Enum\PaymentFrequency;
 use App\Service\AtRiskContractChecker;
+use App\Service\Billing\BillingCalendar;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
@@ -279,8 +280,85 @@ class AtRiskContractCheckerTest extends KernelTestCase
         // Only contract1 (ending first) is at risk because:
         // - At day 31: only storage1 becomes free (others still occupied) → at risk
         // - At day 61: storage1 + storage2 are free → NOT at risk (has alternative)
-        // - At day 91: all 3 free → NOT at risk (has alternatives)
+        // - Day 90: beyond the 2-month warning window → not even considered
         $this->assertCount(1, $result);
         $this->assertTrue($result[0]->user->id->equals($tenant1->id));
+    }
+
+    /**
+     * Two storages of one type: tenant1 rents A1 for [$start, $end], tenant2
+     * blocks A2 for years — so tenant1 has no alternative when their rental
+     * ends and would be "at risk" were it not for the window / length rules.
+     */
+    private function createScarceTypeWithContract(\DateTimeImmutable $start, \DateTimeImmutable $end): StorageType
+    {
+        $tenant1 = $this->createUser('tenant1@test.com');
+        $tenant2 = $this->createUser('tenant2@test.com');
+        $place = $this->createPlace();
+        $storageType = $this->createStorageType();
+
+        $storage1 = $this->createStorage($storageType, $place, 'A1');
+        $storage2 = $this->createStorage($storageType, $place, 'A2');
+
+        $order1 = $this->createOrder($tenant1, $storage1, $start, $end);
+        $this->createContract($order1, $tenant1, $storage1, $start, $end);
+
+        $blockerEnd = $end->modify('+5 years');
+        $order2 = $this->createOrder($tenant2, $storage2, $start, $blockerEnd);
+        $this->createContract($order2, $tenant2, $storage2, $start, $blockerEnd);
+
+        $this->entityManager->flush();
+
+        return $storageType;
+    }
+
+    public function testContractEndingInYearsIsNotAtRisk(): void
+    {
+        // 2026-11 incident: a tenant whose rental ends 05.07.2029 got the
+        // "consider extending" warning — nothing to act on years ahead.
+        $now = new \DateTimeImmutable();
+        $storageType = $this->createScarceTypeWithContract($now, $now->modify('+3 years'));
+
+        $this->assertSame([], $this->atRiskContractChecker->findAtRiskContracts($storageType, $now));
+    }
+
+    public function testContractEndingJustAfterTwoMonthsIsNotAtRisk(): void
+    {
+        $now = new \DateTimeImmutable();
+        $end = BillingCalendar::addMonths($now, AtRiskContractChecker::MAX_MONTHS_BEFORE_END)->modify('+1 day');
+        $storageType = $this->createScarceTypeWithContract($now->modify('-1 year'), $end);
+
+        $this->assertSame([], $this->atRiskContractChecker->findAtRiskContracts($storageType, $now));
+    }
+
+    public function testContractEndingExactlyInTwoMonthsIsAtRisk(): void
+    {
+        $now = new \DateTimeImmutable();
+        $end = BillingCalendar::addMonths($now, AtRiskContractChecker::MAX_MONTHS_BEFORE_END);
+        $storageType = $this->createScarceTypeWithContract($now->modify('-1 year'), $end);
+
+        $this->assertCount(1, $this->atRiskContractChecker->findAtRiskContracts($storageType, $now));
+    }
+
+    public function testShortRentalIsNotAtRisk(): void
+    {
+        $now = new \DateTimeImmutable();
+        $storageType = $this->createScarceTypeWithContract(
+            $now,
+            $now->modify(sprintf('+%d days', AtRiskContractChecker::MIN_RENTAL_DAYS - 1)),
+        );
+
+        $this->assertSame([], $this->atRiskContractChecker->findAtRiskContracts($storageType, $now));
+    }
+
+    public function testRentalOfExactlyMinimumLengthIsAtRisk(): void
+    {
+        $now = new \DateTimeImmutable();
+        $storageType = $this->createScarceTypeWithContract(
+            $now,
+            $now->modify(sprintf('+%d days', AtRiskContractChecker::MIN_RENTAL_DAYS)),
+        );
+
+        $this->assertCount(1, $this->atRiskContractChecker->findAtRiskContracts($storageType, $now));
     }
 }
