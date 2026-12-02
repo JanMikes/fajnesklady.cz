@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Výzva k úhradě dluhu</title>
+    <style>
+        body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
+        .header { background-color: #dc2626; color: white; padding: 20px; text-align: center; border-radius: 5px 5px 0 0; }
+        .content { background-color: #f9f9f9; padding: 30px; border: 1px solid #ddd; border-top: none; }
+        .summary { background-color: #ffffff; border: 1px solid #e5e7eb; border-radius: 6px; padding: 16px 20px; margin: 16px 0 24px; }
+        .summary table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        .summary td { padding: 4px 0; vertical-align: top; }
+        .summary td.label { color: #6b7280; width: 45%; }
+        .footer { text-align: center; padding: 20px; font-size: 12px; color: #666; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>Výzva k úhradě dluhu</h1>
+    </div>
+
+    <div class="content">
+        <h2>Dobrý den, {{ name }},</h2>
+
+        <p>
+            k Vaší ukončené smlouvě na pronájem skladovací jednotky evidujeme neuhrazenou částku za nájemné.
+            Prosíme o její úhradu bankovním převodem podle údajů níže.
+        </p>
+
+        <div class="summary">
+            <table>
+                <tr>
+                    <td class="label">Pobočka:</td>
+                    <td><strong>{{ placeName }}</strong></td>
+                </tr>
+                <tr>
+                    <td class="label">Skladovací jednotka:</td>
+                    <td>{{ storageType }} — č. {{ storageNumber }}</td>
+                </tr>
+                {% if terminatedAt %}
+                <tr>
+                    <td class="label">Smlouva ukončena:</td>
+                    <td>{{ terminatedAt|date('j. n. Y') }}</td>
+                </tr>
+                {% endif %}
+                <tr>
+                    <td class="label">Dluh k úhradě:</td>
+                    <td><strong style="color: #dc2626;">{{ debtAmountCzk }} Kč</strong></td>
+                </tr>
+                <tr>
+                    <td class="label">Číslo účtu:</td>
+                    <td><strong>{{ bankAccount }}</strong></td>
+                </tr>
+                {% if variableSymbol %}
+                <tr>
+                    <td class="label">Variabilní symbol:</td>
+                    <td><strong>{{ variableSymbol }}</strong></td>
+                </tr>
+                {% endif %}
+            </table>
+        </div>
+
+        {% if qrCodeDataUri %}
+            <div style="text-align: center; margin: 20px 0;">
+                <p style="font-size: 14px; color: #666;">QR kód pro platbu:</p>
+                <img src="{{ qrCodeDataUri }}" alt="QR platba" style="width: 200px; height: 200px;">
+            </div>
+        {% endif %}
+
+        {% if variableSymbol %}
+            <p style="font-size: 14px; color: #444;">
+                Uveďte prosím variabilní symbol — podle něj platbu automaticky spárujeme a dluh se po připsání sám označí jako uhrazený.
+            </p>
+        {% else %}
+            <p style="font-size: 14px; color: #444;">
+                Pro správné spárování platby nás prosím před úhradou kontaktujte.
+            </p>
+        {% endif %}
+
+        <div style="text-align: center; margin: 20px 0;">
+            <a href="{{ statusUrl }}" style="display: inline-block; background-color: #dc2626; color: white; padding: 10px 24px; text-decoration: none; border-radius: 5px; font-size: 14px;">Zobrazit stav objednávky</a>
+        </div>
+
+        <p style="font-size: 13px; color: #666;">
+            Pokud jste částku již uhradili, považujte prosím tuto zprávu za bezpředmětnou. S dotazy se obraťte na
+            <a href="mailto:simek@fajnesklady.cz" style="color: #570df8;">simek@fajnesklady.cz</a>.
+        </p>
+
+        <p>S pozdravem,<br>
+        <strong>Tým Fajnesklady.cz</strong></p>
+    </div>
+
+    <div class="footer">
+        <p>Toto je automaticky generovaný e-mail. Prosím neodpovídejte na tuto zprávu.</p>
+        <p>&copy; {{ 'now'|date('Y') }} Fajnesklady.cz. Všechna práva vyhrazena.</p>
+    </div>
+</body>
+</html>

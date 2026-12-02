@@ -218,6 +218,9 @@
     'onboarding_reminder': 'Připomínka platby (onboarding)',
     'billing_reminder': 'Výzva k platbě',
     'fine_reminder': 'Připomínka pokuty',
+    'contract_debt_reminder': 'Výzva k úhradě dluhu',
+    'onboarding_debt_reminder': 'Výzva k úhradě dluhu z předchozí smlouvy',
+    'resend': 'Znovu odeslaný e-mail',
 } %}
 
 {# Build unified timeline #}
@@ -285,7 +288,7 @@
                                                 <p class="text-sm text-gray-900">
                                                     {{ eventLabels[item.entityType ~ '.' ~ item.eventType] ?? eventLabels[item.eventType] ?? (item.entityType ~ '.' ~ item.eventType) }}
                                                     {% if item.eventType == 'admin_manual_email_sent' and item.payload.email_type is defined %}
-                                                        <span class="text-gray-500">({{ manualEmailLabels[item.payload.email_type] ?? item.payload.email_type }})</span>
+                                                        <span class="text-gray-500">({{ manualEmailLabels[item.payload.email_type] ?? item.payload.email_type }}{% if item.payload.email_type == 'resend' and item.payload.template is defined %}: {{ item.payload.template|email_template_label }}{% endif %})</span>
                                                     {% endif %}
                                                     {% if item.eventType == 'recurring_charged' and item.payload.amount is defined %}
                                                         <span class="text-gray-500">— {{ (item.payload.amount / 100)|number_format(0, ',', ' ') }} Kč</span>

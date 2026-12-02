@@ -72,6 +72,8 @@ final readonly class AuditLogDescriptionRenderer
             'payment_refund.credit_note_issued' => $this->describeRefund('Dobropis vystaven a odeslán zákazníkovi', $log),
             'payment_refund.credit_note_skipped' => $this->describeRefund('Dobropis nevystaven', $log),
             'payment_refund.credit_note_failed' => $this->describeRefund('Vystavení dobropisu selhalo', $log),
+            'order.admin_manual_email_sent' => 'Manuální e-mail odeslán administrátorem',
+            'email_log.resent' => 'E-mail znovu odeslán administrátorem',
             'contract.admin_terminated_immediately' => $this->withReason('Smlouva okamžitě ukončena administrátorem', $log),
             'contract.admin_termination_notice' => $this->withReason('Výpověď smlouvy podána administrátorem', $log),
             default => sprintf('%s — %s', $log->entityType, $log->eventType),

@@ -603,13 +603,15 @@
     {# Manual actions #}
     {% set hasSigningAction = order.signingToken is not null and order.signedAt is null %}
     {% set hasOnboardingAction = order.createdByAdmin is not null and order.signedAt is not null and order.paidAt is null %}
-    {% set hasBillingAction = contract is not null and contract.usesManualBillingTrack() and hasPendingManualPayment %}
+    {% set hasBillingAction = hasResendableManualPayment %}
     {% set payableFines = fines|filter(fine => fine.payable) %}
     {% set canExtendDeadline = contract is not null and not contract.isTerminated() and contract.nextBillingDate is not null %}
     {% set canRecordExternalPayment = order.hasSignature() and (canExtendDeadline or order.canBePaid()) %}
     {% set canSettleDebt = contract is not null and contract.isTerminated() and contract.hasOutstandingDebt() %}
     {# Onboarding debt (previous contract) — only GoPay / FIO clear it automatically; money on another account needs this. #}
     {% set canSettleOnboardingDebt = order.hasUnpaidDebt() %}
+    {# Same gates as SendDebtPaymentRequestHandler. #}
+    {% set canSendDebtReminder = canSettleDebt or (canSettleOnboardingDebt and order.hasSignature() and order.hasAcceptedTerms()) %}
     {% set settlingOnboardingDebtCompletesOrder = canSettleOnboardingDebt and order.canBePaid() and order.hasAcceptedTerms() and (order.individualMonthlyAmount is same as(0) or order.paidThroughDate is not null) %}
     {% if hasSigningAction or hasOnboardingAction or hasBillingAction or payableFines|length > 0 or canExtendDeadline or canRecordExternalPayment or canSettleDebt or canSettleOnboardingDebt %}
     <div class="mt-6 bg-white shadow overflow-hidden sm:rounded-lg border-l-4 border-blue-400">
@@ -656,6 +658,17 @@
                         </svg>
                         Odepsat dluh
                     </button>
+                {% endif %}
+                {% if canSendDebtReminder %}
+                    <form method="post" action="{{ path('admin_order_send_debt_reminder', {id: order.id}) }}">
+                        <button type="submit" class="inline-flex items-center px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+                                onclick="return confirm('Odeslat zákazníkovi výzvu k úhradě dluhu (aktuální částka, číslo účtu, VS a QR kód)?');">
+                            <svg class="h-4 w-4 mr-2 text-gray-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                            </svg>
+                            Odeslat výzvu k úhradě dluhu
+                        </button>
+                    </form>
                 {% endif %}
                 {% if canSettleOnboardingDebt %}
                     <button type="button" onclick="document.getElementById('settleOnboardingDebtModal').showModal()"

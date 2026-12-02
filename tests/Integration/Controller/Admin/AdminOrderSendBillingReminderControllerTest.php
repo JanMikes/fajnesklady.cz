@@ -92,6 +92,27 @@ class AdminOrderSendBillingReminderControllerTest extends WebTestCase
         $this->assertNull($this->findManualEmailAuditRow($orderId));
     }
 
+    public function testSendsForPastDueRequestWhosePeriodAlreadyEnded(): void
+    {
+        // E.g. a deadline extended past the period end: the request is still
+        // unpaid but no longer the "current cycle" — the customer must still
+        // be able to get the payment request again.
+        [$order] = $this->createManualBillingOrder(periodStartOffset: '-40 days', periodEndOffset: '-10 days');
+        $this->entityManager->flush();
+        $orderId = $order->id->toRfc4122();
+
+        $this->client->loginUser($this->findUserByEmail('admin@example.com'), 'main');
+        $this->client->request('GET', '/portal/admin/orders/'.$orderId);
+        $this->assertSelectorTextContains('body', 'Odeslat výzvu k platbě');
+
+        $this->client->request('POST', $this->url($order));
+
+        $this->assertResponseRedirects('/portal/admin/orders/'.$orderId);
+        $auditLog = $this->findManualEmailAuditRow($orderId);
+        $this->assertInstanceOf(AuditLog::class, $auditLog);
+        $this->assertSame('billing_reminder', $auditLog->payload['email_type']);
+    }
+
     private function url(Order $order): string
     {
         return '/portal/admin/orders/'.$order->id->toRfc4122().'/send-billing-reminder';
@@ -100,8 +121,11 @@ class AdminOrderSendBillingReminderControllerTest extends WebTestCase
     /**
      * @return array{0: Order, 1: Contract}
      */
-    private function createManualBillingOrder(bool $withPendingRequest = true): array
-    {
+    private function createManualBillingOrder(
+        bool $withPendingRequest = true,
+        string $periodStartOffset = '-1 day',
+        string $periodEndOffset = '+29 days',
+    ): array {
         $now = $this->clock->now();
         $tenant = $this->findUserByEmail('tenant@example.com');
 
@@ -172,8 +196,8 @@ class AdminOrderSendBillingReminderControllerTest extends WebTestCase
             $request = new ManualPaymentRequest(
                 id: Uuid::v7(),
                 contract: $contract,
-                periodStart: $now->modify('-1 day'),
-                periodEnd: $now->modify('+29 days'),
+                periodStart: $now->modify($periodStartOffset),
+                periodEnd: $now->modify($periodEndOffset),
                 amount: 35000,
                 createdAt: $now,
             );

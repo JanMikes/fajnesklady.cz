@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Event;
 
+use App\Enum\AllocationStepType;
+use App\Repository\BankTransactionAllocationRepository;
 use App\Repository\OrderRepository;
 use App\Service\Payment\QrPaymentGenerator;
 use App\Service\Place\PlaceAddressFormatter;
@@ -24,6 +26,7 @@ final readonly class SendDebtPaymentRequestEmailHandler
         private PlaceAddressFormatter $addressFormatter,
         private QrPaymentGenerator $qrPaymentGenerator,
         private LoggerInterface $logger,
+        private BankTransactionAllocationRepository $allocationRepository,
     ) {
     }
 
@@ -33,10 +36,19 @@ final readonly class SendDebtPaymentRequestEmailHandler
         $user = $order->user;
         $place = $order->storage->getPlace();
 
-        $debtAmountCzk = $order->getDebtAmountInCzk();
-        if (null === $debtAmountCzk || $debtAmountCzk <= 0) {
+        if (!$order->hasUnpaidDebt()) {
             return;
         }
+
+        // A partial transfer already allocated to the debt lowers what we ask
+        // for — same arithmetic as the debt payment page (spec 091 D2), so an
+        // admin re-send after a partial payment does not over-ask.
+        $remainingInHaler = max(0, (int) $order->onboardingDebtInHaler
+            - $this->allocationRepository->sumForOrderByType($order, AllocationStepType::ONBOARDING_DEBT));
+        if ($remainingInHaler <= 0) {
+            return;
+        }
+        $debtAmountCzk = $remainingInHaler / 100;
 
         $debtPaymentUrl = $this->urlGenerator->generate(
             'public_order_debt_payment',
@@ -59,8 +71,8 @@ final readonly class SendDebtPaymentRequestEmailHandler
                 // wire details always ship alongside the link to the card gateway.
                 'bankAccount' => $this->qrPaymentGenerator->getBankAccountFormatted(),
                 'variableSymbol' => $order->variableSymbol,
-                'qrCodeDataUri' => null !== $order->variableSymbol && null !== $order->onboardingDebtInHaler
-                    ? $this->qrPaymentGenerator->generateImageUrl($order->variableSymbol, $order->onboardingDebtInHaler)
+                'qrCodeDataUri' => null !== $order->variableSymbol
+                    ? $this->qrPaymentGenerator->generateImageUrl($order->variableSymbol, $remainingInHaler)
                     : null,
             ]);
 

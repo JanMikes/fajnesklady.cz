@@ -47,6 +47,39 @@
         </div>
     {% endif %}
 
+    {# Resend #}
+    <div class="card mb-6">
+        <div class="card-body p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+            {% if log.canBeResent() %}
+                <div class="text-sm text-gray-600">
+                    <p>
+                        Odešle stejný e-mail znovu na stejné adresy — např. když ho zákazník nenašel nebo skončil ve spamu.
+                        Obsah je kopie z <strong>{{ log.attemptedAt|date('j. n. Y') }}</strong>, částky a stav odpovídají tehdejšímu stavu.
+                    </p>
+                    {% if log.orderId %}
+                        <p class="mt-1">
+                            Aktuální výzvu k platbě nebo k úhradě dluhu odešlete z
+                            <a href="{{ path('admin_order_detail', {id: log.orderId}) }}" class="link">detailu objednávky</a> (Manuální akce).
+                        </p>
+                    {% endif %}
+                </div>
+                <form method="post" action="{{ path('admin_email_log_resend', {id: log.id}) }}" class="shrink-0">
+                    <button type="submit" class="btn btn-primary btn-sm"
+                            onclick="return confirm('Odeslat tento e-mail z {{ log.attemptedAt|date('j. n. Y') }} znovu na {{ log.toAddresses|map(a => a.email)|join(', ')|e('js') }}?');">
+                        Odeslat znovu
+                    </button>
+                </form>
+            {% else %}
+                <p class="text-sm text-gray-500">
+                    Tento e-mail nelze znovu odeslat — obsahoval přílohy, jejichž obsah se neukládá.
+                    {% if log.orderId %}
+                        Přejděte na <a href="{{ path('admin_order_detail', {id: log.orderId}) }}" class="link">detail objednávky</a>.
+                    {% endif %}
+                </p>
+            {% endif %}
+        </div>
+    </div>
+
     {# Metadata grid #}
     <div class="card mb-6">
         <div class="card-body p-4">

@@ -38,16 +38,18 @@ final class AdminOrderSendBillingReminderController extends AbstractController
         $order = $this->orderRepository->get(Uuid::fromString($id));
 
         $contract = $this->contractRepository->findByOrder($order);
-        if (null === $contract || !$contract->usesManualBillingTrack()) {
+        if (null === $contract || $contract->isTerminated() || !$contract->usesManualBillingTrack()) {
             $this->addFlash('error', 'Nelze odeslat — smlouva nemá manuální opakované platby.');
 
             return $this->redirectToRoute('admin_order_detail', ['id' => $id]);
         }
 
         $now = $this->clock->now();
-        $pendingRequest = $this->manualPaymentRequestRepository->findPendingForCurrentCycle($contract, $now);
+        // Oldest unpaid request — also a past-due one, so a customer who lost
+        // the e-mail can get it again with the current amount and QR.
+        $pendingRequest = $this->manualPaymentRequestRepository->findOldestPending($contract);
         if (null === $pendingRequest) {
-            $this->addFlash('error', 'Nelze odeslat — neexistuje čekající platební požadavek pro aktuální období.');
+            $this->addFlash('error', 'Nelze odeslat — neexistuje žádná neuhrazená výzva k platbě.');
 
             return $this->redirectToRoute('admin_order_detail', ['id' => $id]);
         }

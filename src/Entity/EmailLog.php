@@ -62,4 +62,16 @@ class EmailLog
         private(set) ?Uuid $orderId = null,
     ) {
     }
+
+    /**
+     * Only the attachment metadata is logged, never the content — a verbatim
+     * resend of an e-mail that had attachments (invoice, contract) would
+     * silently arrive without them.
+     */
+    public function canBeResent(): bool
+    {
+        return [] === ($this->attachments ?? [])
+            && (null !== $this->htmlBody || null !== $this->textBody)
+            && [] !== $this->toAddresses;
+    }
 }

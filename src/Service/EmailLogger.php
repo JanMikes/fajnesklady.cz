@@ -28,7 +28,14 @@ use Symfony\Component\Uid\Uuid;
  */
 final class EmailLogger
 {
-    /** @var \SplObjectStorage<TemplatedEmail, string> */
+    /**
+     * Internal header carrying the template name of a message that is not a
+     * TemplatedEmail (an admin resend of a logged e-mail). Read and REMOVED in
+     * onMessage(), so it never reaches the recipient.
+     */
+    public const string TEMPLATE_HEADER = 'X-Fajnesklady-Template';
+
+    /** @var \SplObjectStorage<Email, string> */
     private \SplObjectStorage $capturedTemplates;
 
     public function __construct(
@@ -55,6 +62,18 @@ final class EmailLogger
         }
 
         $message = $event->getMessage();
+        if (!$message instanceof Email) {
+            return;
+        }
+
+        $templateHeader = $message->getHeaders()->get(self::TEMPLATE_HEADER);
+        if (null !== $templateHeader) {
+            $this->capturedTemplates[$message] = $templateHeader->getBodyAsString();
+            $message->getHeaders()->remove(self::TEMPLATE_HEADER);
+
+            return;
+        }
+
         if (!$message instanceof TemplatedEmail) {
             return;
         }
@@ -105,7 +124,7 @@ final class EmailLogger
                 'status' => $status->value,
             ]);
         } finally {
-            if ($message instanceof TemplatedEmail) {
+            if ($message instanceof Email) {
                 unset($this->capturedTemplates[$message]);
             }
         }
@@ -122,7 +141,7 @@ final class EmailLogger
         $firstFrom = $fromAddresses[0] ?? null;
 
         $templateName = null;
-        if ($message instanceof TemplatedEmail && isset($this->capturedTemplates[$message])) {
+        if (isset($this->capturedTemplates[$message])) {
             $rawTemplate = $this->capturedTemplates[$message];
             $templateName = preg_replace('/\.(html|txt)\.twig$/', '', $rawTemplate);
         }

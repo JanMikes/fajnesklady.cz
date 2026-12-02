@@ -172,4 +172,25 @@ final class ManualPaymentRequestRepository
             ->getQuery()
             ->getOneOrNullResult();
     }
+
+    /**
+     * The oldest still-unpaid request of the contract, including one whose
+     * period has already ended (a past-due cycle under an extended deadline).
+     * Used by the admin "Odeslat výzvu k platbě" re-send; the d-stage crons and
+     * the order stage keep using findPendingForCurrentCycle().
+     */
+    public function findOldestPending(Contract $contract): ?ManualPaymentRequest
+    {
+        return $this->entityManager->createQueryBuilder()
+            ->select('r')
+            ->from(ManualPaymentRequest::class, 'r')
+            ->where('r.contract = :contract')
+            ->andWhere('r.status = :pending')
+            ->setParameter('contract', $contract)
+            ->setParameter('pending', ManualPaymentRequest::STATUS_PENDING)
+            ->orderBy('r.periodStart', 'ASC')
+            ->setMaxResults(1)
+            ->getQuery()
+            ->getOneOrNullResult();
+    }
 }

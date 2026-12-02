@@ -117,8 +117,11 @@ final class AdminOrderDetailController extends AbstractController
         $auditLogs = $this->auditLogRepository->findForOrderTimeline($order->id);
 
         $pendingManualPayment = null;
+        $hasResendableManualPayment = false;
         if (null !== $contract && $contract->usesManualBillingTrack()) {
             $pendingManualPayment = $this->manualPaymentRequestRepository->findPendingForCurrentCycle($contract, $now);
+            $hasResendableManualPayment = !$contract->isTerminated()
+                && null !== $this->manualPaymentRequestRepository->findOldestPending($contract);
         }
 
         $mismatchTransactions = $this->bankTransactionRepository->findAmountMismatchByOrder($order);
@@ -184,7 +187,7 @@ final class AdminOrderDetailController extends AbstractController
             'fineInvoices' => $fineInvoices,
             'emailLogs' => $emailLogs,
             'auditLogs' => $auditLogs,
-            'hasPendingManualPayment' => null !== $pendingManualPayment,
+            'hasResendableManualPayment' => $hasResendableManualPayment,
             'mismatchTransactions' => $mismatchTransactions,
             'bankTransferReceivedTotal' => $bankTransferReceivedTotal,
             'stage' => $stage,

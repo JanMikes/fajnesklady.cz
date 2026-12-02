@@ -80,6 +80,33 @@ class EmailLoggerTest extends TestCase
         $this->assertSame($this->clock->now()->getTimestamp(), $log->attemptedAt->getTimestamp());
     }
 
+    public function testTemplateHeaderOfPlainEmailIsLoggedAndStrippedBeforeSending(): void
+    {
+        $captured = [];
+        $repository = $this->createCapturingRepository($captured);
+        $logger = new EmailLogger($repository, $this->identity, $this->clock, $this->logger);
+
+        // An admin resend of a logged e-mail is a plain Email, not a TemplatedEmail.
+        $email = (new Email())
+            ->from(new Address('noreply@fajnesklady.cz'))
+            ->to(new Address('user@example.com'))
+            ->subject('Výzva k úhradě dluhu')
+            ->html('<p>Body</p>');
+        $email->getHeaders()->addTextHeader(EmailLogger::TEMPLATE_HEADER, 'email/contract_debt_payment_request');
+
+        // The queued (pre-transport) event must leave the header in place for the worker.
+        $logger->onMessage(new MessageEvent($email, Envelope::create($email), 'test', true));
+        $this->assertTrue($email->getHeaders()->has(EmailLogger::TEMPLATE_HEADER));
+
+        $logger->onMessage(new MessageEvent($email, Envelope::create($email), 'test'));
+        $this->assertFalse($email->getHeaders()->has(EmailLogger::TEMPLATE_HEADER), 'Internal header must not reach the recipient.');
+
+        $logger->onSent(new SentMessageEvent($this->buildSentMessage($email)));
+
+        $this->assertCount(1, $captured);
+        $this->assertSame('email/contract_debt_payment_request', $captured[0]->templateName);
+    }
+
     public function testFailedEventIsLoggedWithErrorMessage(): void
     {
         $captured = [];
