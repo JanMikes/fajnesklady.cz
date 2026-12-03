@@ -66,7 +66,7 @@
         "symfonycasts/tailwind-bundle": "^0.12",
         "symfonycasts/verify-email-bundle": "^1.18.0",
         "twig/extra-bundle": "^3.24.0",
-        "twig/twig": "^3.24.0"
+        "twig/twig": "^3.31.1"
     },
     "config": {
         "allow-plugins": {
