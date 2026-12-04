@@ -635,14 +635,21 @@ export default class extends Controller {
         option.appendChild(iconBox);
 
         const text = el('span', 'flex-1 min-w-0');
-        const titleRow = el('span', 'flex items-center gap-2 min-w-0');
+        const titleRow = el('span', 'flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0');
         const title = el('span', 'truncate text-sm font-medium text-gray-900');
         this.highlight(title, hit.title, markQuery);
         titleRow.appendChild(title);
+        const pill = (label, tone) => el('span',
+            `flex-shrink-0 inline-flex items-center rounded-md px-1.5 py-0.5 text-[0.7rem] font-medium ring-1 ring-inset whitespace-nowrap ${BADGE_TONES[tone] ?? BADGE_TONES.gray}`,
+            label);
         if (hit.badge) {
-            titleRow.appendChild(el('span',
-                `flex-shrink-0 inline-flex items-center rounded-md px-1.5 py-0.5 text-[0.7rem] font-medium ring-1 ring-inset ${BADGE_TONES[hit.tone] ?? BADGE_TONES.gray}`,
-                hit.badge));
+            const badge = pill(hit.badge, hit.tone);
+            if (hit.badgeTitle) badge.title = hit.badgeTitle;
+            titleRow.appendChild(badge);
+        }
+        // Extra flags (debt, overdue, …) — same as the order list badges.
+        for (const flag of hit.flags ?? []) {
+            titleRow.appendChild(pill(flag.label, flag.tone));
         }
         text.appendChild(titleRow);
 

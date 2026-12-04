@@ -35,6 +35,34 @@ class OrderRepository
         return $this->entityManager->find(Order::class, $id);
     }
 
+    /**
+     * @param list<Uuid> $ids
+     *
+     * @return array<string, Order> keyed by id (RFC 4122)
+     */
+    public function findByIds(array $ids): array
+    {
+        if ([] === $ids) {
+            return [];
+        }
+
+        /** @var Order[] $orders */
+        $orders = $this->entityManager->createQueryBuilder()
+            ->select('o')
+            ->from(Order::class, 'o')
+            ->where('o.id IN (:ids)')
+            ->setParameter('ids', array_map(static fn (Uuid $id): string => $id->toRfc4122(), $ids))
+            ->getQuery()
+            ->getResult();
+
+        $byId = [];
+        foreach ($orders as $order) {
+            $byId[$order->id->toRfc4122()] = $order;
+        }
+
+        return $byId;
+    }
+
     public function get(Uuid $id): Order
     {
         return $this->find($id) ?? throw OrderNotFound::withId($id);

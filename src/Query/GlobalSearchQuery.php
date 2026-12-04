@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Query;
 
 use App\Enum\BankTransactionStatus;
-use App\Enum\OrderStatus;
+use App\Repository\ContractRepository;
 use App\Repository\GlobalSearchRepository;
+use App\Repository\OrderRepository;
 use App\Repository\StorageRepository;
 use App\Service\Customer\CustomerDisplayName;
+use App\Service\Order\OrderStatusBadge;
 use App\Service\Storage\StorageOccupancyService;
 use App\Value\SearchTerm;
 use Psr\Clock\ClockInterface;
@@ -31,6 +33,9 @@ final readonly class GlobalSearchQuery
     public function __construct(
         private GlobalSearchRepository $repository,
         private StorageRepository $storageRepository,
+        private OrderRepository $orderRepository,
+        private ContractRepository $contractRepository,
+        private OrderStatusBadge $orderStatusBadge,
         private StorageOccupancyService $occupancyService,
         private UrlGeneratorInterface $urlGenerator,
         private ClockInterface $clock,
@@ -58,11 +63,25 @@ final readonly class GlobalSearchQuery
     {
         $term = $query->term;
         $isAdmin = null === $query->landlordScope;
+        $now = $this->clock->now();
         $rows = $this->repository->searchOrders($term, $query->landlordScope, self::ORDER_LIMIT);
+
+        // Status, flags and dates follow the admin / landlord order lists:
+        // the CONTRACT state (a prolonged or terminated rental), never the bare
+        // order-flow "Dokončeno".
+        $orderIds = array_map(static fn (array $row): Uuid => Uuid::fromString($row['id']), $rows);
+        $orders = $this->orderRepository->findByIds($orderIds);
+        $contracts = $this->contractRepository->findByOrderIds($orderIds);
+        $overdue = array_flip($this->contractRepository->findOverdueContractIds($now, $orderIds));
 
         $hits = [];
         foreach ($rows as $row) {
-            $status = OrderStatus::from($row['status']);
+            $order = $orders[$row['id']] ?? null;
+            if (null === $order) {
+                continue;
+            }
+            $contract = $contracts[$row['id']] ?? null;
+            $status = $this->orderStatusBadge->resolve($order, $contract, lookUpContract: false);
 
             $meta = ['Č. '.strtoupper(substr($row['id'], 0, 8))];
             // Found through its contract number / id → say so, the numbers differ.
@@ -73,7 +92,7 @@ final readonly class GlobalSearchQuery
             if (null !== $row['variable_symbol']) {
                 $meta[] = 'VS '.$row['variable_symbol'];
             }
-            $meta[] = $this->formatPeriod($row['start_date'], $row['end_date']);
+            $meta[] = $this->rentalPeriod($order->startDate, $order->endDate, $contract);
 
             $title = CustomerDisplayName::resolve(trim($row['first_name'].' '.$row['last_name']), $row['company_name']);
             $subtitle = sprintf('Jednotka %s · %s · %s', $row['storage_number'], $row['storage_type_name'], $row['place_name']);
@@ -84,6 +103,21 @@ final readonly class GlobalSearchQuery
                 $meta[] = $row['email'];
             }
 
+            // Same extra badges as the admin order list.
+            $flags = [];
+            if (null !== $order->paidThroughDate) {
+                $flags[] = ['label' => 'Předplaceno do '.$order->paidThroughDate->format('j. n. Y'), 'tone' => GlobalSearchHit::TONE_BLUE];
+            }
+            if (null !== $contract && ($contract->outstandingDebtAmount ?? 0) > 0) {
+                $flags[] = ['label' => 'Dluh '.$this->formatAmount((int) $contract->outstandingDebtAmount).' Kč', 'tone' => GlobalSearchHit::TONE_RED];
+            }
+            if (null !== $contract && isset($overdue[$contract->id->toRfc4122()])) {
+                $flags[] = ['label' => 'Po splatnosti', 'tone' => GlobalSearchHit::TONE_RED];
+            }
+            if (($order->onboardingDebtInHaler ?? 0) > 0 && null === $order->debtPaidAt) {
+                $flags[] = ['label' => 'Onboarding dluh '.$this->formatAmount((int) $order->onboardingDebtInHaler).' Kč', 'tone' => GlobalSearchHit::TONE_AMBER];
+            }
+
             $hits[] = new GlobalSearchHit(
                 type: 'order',
                 id: $row['id'],
@@ -91,8 +125,10 @@ final readonly class GlobalSearchQuery
                 url: $this->urlGenerator->generate($isAdmin ? 'admin_order_detail' : 'portal_landlord_order_detail', ['id' => $row['id']]),
                 subtitle: $subtitle,
                 meta: implode(' · ', $meta),
-                badge: $status->label(),
-                tone: $this->orderTone($status),
+                badge: $status['label'],
+                tone: 'yellow' === $status['tone'] ? GlobalSearchHit::TONE_AMBER : $status['tone'],
+                flags: $flags,
+                badgeTitle: $status['title'],
             );
         }
 
@@ -340,15 +376,26 @@ final readonly class GlobalSearchQuery
         return false;
     }
 
-    private function formatPeriod(string $start, ?string $end): string
+    /**
+     * The contract's term when there is one (a prolongation moves its end,
+     * the order keeps the originally ordered dates), plus when it ended early.
+     */
+    private function rentalPeriod(\DateTimeImmutable $orderStart, ?\DateTimeImmutable $orderEnd, ?\App\Entity\Contract $contract): string
     {
-        $from = (new \DateTimeImmutable($start))->format('j. n. Y');
+        $start = $contract->startDate ?? $orderStart;
+        $end = null !== $contract ? $contract->endDate : $orderEnd;
 
-        if (null === $end) {
-            return sprintf('od %s (doba neurčitá)', $from);
+        $period = null === $end
+            ? sprintf('od %s (doba neurčitá)', $start->format('j. n. Y'))
+            : sprintf('%s – %s', $start->format('j. n. Y'), $end->format('j. n. Y'));
+
+        if (null !== $contract?->terminatedAt) {
+            $period .= ' · ukončeno '.$contract->terminatedAt->format('j. n. Y');
+        } elseif (null !== $contract?->terminatesAt) {
+            $period .= ' · končí '.$contract->terminatesAt->format('j. n. Y');
         }
 
-        return sprintf('%s – %s', $from, (new \DateTimeImmutable($end))->format('j. n. Y'));
+        return $period;
     }
 
     private function formatAmount(int $haler): string
@@ -356,16 +403,6 @@ final readonly class GlobalSearchQuery
         $decimals = 0 === $haler % 100 ? 0 : 2;
 
         return number_format($haler / 100, $decimals, ',', ' ');
-    }
-
-    private function orderTone(OrderStatus $status): string
-    {
-        return match ($status) {
-            OrderStatus::PAID => GlobalSearchHit::TONE_GREEN,
-            OrderStatus::CREATED, OrderStatus::RESERVED, OrderStatus::AWAITING_PAYMENT => GlobalSearchHit::TONE_AMBER,
-            OrderStatus::COMPLETED => GlobalSearchHit::TONE_BLUE,
-            OrderStatus::CANCELLED, OrderStatus::EXPIRED => GlobalSearchHit::TONE_GRAY,
-        };
     }
 
     private function plural(int $count, string $one, string $few, string $many): string

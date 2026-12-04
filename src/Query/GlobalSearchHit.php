@@ -25,11 +25,14 @@ final readonly class GlobalSearchHit implements \JsonSerializable
         public ?string $meta = null,
         public ?string $badge = null,
         public string $tone = self::TONE_GRAY,
+        /** @var list<array{label: string, tone: string}> extra pills (debt, overdue, …) */
+        public array $flags = [],
+        public ?string $badgeTitle = null,
     ) {
     }
 
     /**
-     * @return array<string, string|null>
+     * @return array<string, string|list<array{label: string, tone: string}>|null>
      */
     public function jsonSerialize(): array
     {
@@ -41,6 +44,8 @@ final readonly class GlobalSearchHit implements \JsonSerializable
             'meta' => $this->meta,
             'badge' => $this->badge,
             'tone' => $this->tone,
+            'badgeTitle' => $this->badgeTitle,
+            'flags' => $this->flags,
             'url' => $this->url,
         ];
     }

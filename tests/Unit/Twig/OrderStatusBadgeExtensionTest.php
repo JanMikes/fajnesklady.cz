@@ -14,6 +14,7 @@ use App\Enum\PaymentFrequency;
 use App\Enum\TerminationReason;
 use App\Repository\ContractRepository;
 use App\Service\Order\OrderDisplayStatusResolver;
+use App\Service\Order\OrderStatusBadge;
 use App\Twig\OrderStatusBadgeExtension;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Uid\Uuid;
@@ -49,7 +50,7 @@ class OrderStatusBadgeExtensionTest extends TestCase
         $repository = $this->createMock(ContractRepository::class);
         $repository->expects(self::once())->method('findByOrder')->with($order)->willReturn($contract);
 
-        $badge = (new OrderStatusBadgeExtension($repository, new OrderDisplayStatusResolver()))->badge($order);
+        $badge = (new OrderStatusBadgeExtension(new OrderStatusBadge($repository, new OrderDisplayStatusResolver())))->badge($order);
 
         self::assertSame('Dokončeno', $badge['label'], 'Only a contract that actually ended reads "Dokončeno".');
         self::assertSame('gray', $badge['tone']);
@@ -72,7 +73,7 @@ class OrderStatusBadgeExtensionTest extends TestCase
         $repository = $this->createMock(ContractRepository::class);
         $repository->expects(self::never())->method('findByOrder');
 
-        return new OrderStatusBadgeExtension($repository, new OrderDisplayStatusResolver());
+        return new OrderStatusBadgeExtension(new OrderStatusBadge($repository, new OrderDisplayStatusResolver()));
     }
 
     /**

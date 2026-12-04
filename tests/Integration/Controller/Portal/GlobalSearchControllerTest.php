@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Tests\Integration\Controller\Portal;
 
 use App\Entity\BankTransaction;
+use App\Entity\Order;
 use App\Entity\User;
+use App\Repository\ContractRepository;
+use App\Service\Order\OrderStatusBadge;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -294,6 +297,33 @@ final class GlobalSearchControllerTest extends WebTestCase
         $orders = $this->group($this->search('praha'), 'orders');
         $this->assertNotNull($orders);
         $this->assertNull($orders['moreUrl']);
+    }
+
+    public function testOrderBadgeIsTheContractStateLikeTheOrderList(): void
+    {
+        $this->loginAs('admin@example.com');
+        $hits = $this->groupHits($this->search('example'), 'orders');
+        $this->assertNotEmpty($hits);
+
+        $em = $this->entityManager;
+        $badges = static::getContainer()->get(OrderStatusBadge::class);
+        $contracts = static::getContainer()->get(ContractRepository::class);
+        foreach ($hits as $hit) {
+            $order = $em->find(Order::class, $hit['id']);
+            $this->assertNotNull($order);
+            $expected = $badges->resolve($order);
+            $this->assertSame($expected['label'], $hit['badge'], $hit['id']);
+
+            // A completed order with a running contract never reads "Dokončeno".
+            $contract = $contracts->findByOrder($order);
+            if (null !== $contract && !$contract->isTerminated()) {
+                $this->assertNotSame('Dokončeno', $hit['badge'], $hit['id']);
+            }
+            // Debt is flagged like in the admin order list.
+            if (null !== $contract && ($contract->outstandingDebtAmount ?? 0) > 0) {
+                $this->assertContains('red', array_column($hit['flags'], 'tone'), $hit['id']);
+            }
+        }
     }
 
     public function testSearchIsDiacriticsInsensitiveAndTokensAreAnded(): void
