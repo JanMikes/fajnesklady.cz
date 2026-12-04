@@ -331,7 +331,12 @@ label:has(~ input[required], ~ select[required], ~ textarea[required])::after {
 }
 
 .global-search-option mark {
-    @apply bg-amber-100 text-inherit rounded-sm px-px;
+    @apply bg-yellow-200 text-gray-900 font-semibold rounded-sm px-px;
+}
+
+/* Text-fragment highlight on the page opened from the search (#:~:text=). */
+::target-text {
+    @apply bg-yellow-200 text-gray-900;
 }
 
 /* Alert component */

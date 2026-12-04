@@ -144,4 +144,24 @@ final class SearchTermTest extends TestCase
         $this->assertSame('7800000001', $vs->folded);
         $this->assertSame(['24'], SearchTerm::fromInput('jednotka 24')?->tokens);
     }
+
+    #[DataProvider('amountProvider')]
+    public function testReadsAmounts(string $input, ?int $expected): void
+    {
+        $this->assertSame($expected, SearchTerm::fromInput($input)?->amountInHaler);
+    }
+
+    /**
+     * @return iterable<string, array{string, int|null}>
+     */
+    public static function amountProvider(): iterable
+    {
+        yield 'plain' => ['1200', 120000];
+        yield 'thousands space' => ['1 200', 120000];
+        yield 'currency' => ['1 200 Kč', 120000];
+        yield 'decimals' => ['1 200,50', 120050];
+        yield 'one decimal' => ['99.5', 9950];
+        yield 'text' => ['novák', null];
+        yield 'order number' => ['01A090D2', null];
+    }
 }

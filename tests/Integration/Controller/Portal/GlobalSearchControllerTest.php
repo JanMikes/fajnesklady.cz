@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration\Controller\Portal;
 
+use App\Entity\BankTransaction;
 use App\Entity\User;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
@@ -230,6 +231,71 @@ final class GlobalSearchControllerTest extends WebTestCase
         $this->assertStringContainsString('landlord@example.com', $subtitles);
     }
 
+    public function testCompanyCustomerIsFoundByPartialCaseInsensitiveName(): void
+    {
+        // tenant@example.com orders as "Skladová Eva s.r.o.".
+        foreach (['admin@example.com', 'landlord@example.com'] as $viewer) {
+            $this->loginAs($viewer);
+
+            foreach (['skladov', 'SKLADOVA', 'Skladová Ev'] as $query) {
+                $customers = $this->groupHits($this->search($query), 'customers');
+                $this->assertContains('Skladová Eva s.r.o.', array_column($customers, 'title'), $viewer.' / '.$query);
+            }
+        }
+    }
+
+    public function testAdminFindsBankTransactionsBySenderVsAndAmount(): void
+    {
+        $this->persistBankTransaction('Jaroslav Převodník', '5550001', 123400);
+
+        $this->loginAs('admin@example.com');
+
+        foreach (['prevodnik', '5550001', '1 234', '1234 Kč'] as $query) {
+            $bank = $this->groupHits($this->search($query), 'bank');
+            $this->assertNotEmpty($bank, $query);
+            $this->assertSame('1 234 Kč · Jaroslav Převodník', $bank[0]['title'], $query);
+            $this->assertSame('Nespárováno', $bank[0]['badge']);
+            $this->assertMatchesRegularExpression('~^/portal/admin/bankovni-platby#tx-[0-9a-f-]{36}$~', (string) $bank[0]['url']);
+        }
+    }
+
+    public function testLandlordNeverSeesBankTransactions(): void
+    {
+        $this->persistBankTransaction('Jaroslav Převodník', '5550001', 123400);
+
+        $this->loginAs('landlord@example.com');
+
+        $this->assertSame([], $this->groupHits($this->search('prevodnik'), 'bank'));
+        $this->assertSame([], $this->groupHits($this->search('5550001'), 'bank'));
+    }
+
+    public function testStaffAccountsCarryARoleBadge(): void
+    {
+        $this->loginAs('admin@example.com');
+
+        $hit = $this->groupHits($this->search('landlord2@example.com'), 'customers')[0] ?? null;
+        $this->assertNotNull($hit);
+        $this->assertStringContainsString('landlord2@example.com', (string) $hit['subtitle']);
+        $this->assertSame('Pronajímatel', $hit['badge']);
+        $this->assertStringNotContainsString('0 objednávek', (string) $hit['meta']);
+    }
+
+    public function testCappedGroupsReportTotalsAndListLinkForAdminOnly(): void
+    {
+        $this->loginAs('admin@example.com');
+        $data = $this->search('example.com');
+        $customers = $this->group($data, 'customers');
+        $this->assertNotNull($customers);
+        $this->assertGreaterThan(count($customers['hits']), $customers['total']);
+        $this->assertSame('/portal/users?q=example.com', $customers['moreUrl']);
+
+        // Landlords have no searchable list pages.
+        $this->loginAs('landlord@example.com');
+        $orders = $this->group($this->search('praha'), 'orders');
+        $this->assertNotNull($orders);
+        $this->assertNull($orders['moreUrl']);
+    }
+
     public function testSearchIsDiacriticsInsensitiveAndTokensAreAnded(): void
     {
         $this->loginAs('landlord@example.com');
@@ -326,6 +392,40 @@ final class GlobalSearchControllerTest extends WebTestCase
         }
 
         return null;
+    }
+
+    /**
+     * @param array{groups: list<array{key: string, hits: list<array<string, string|null>>, total?: int, moreUrl?: string|null}>} $data
+     *
+     * @return array{key: string, hits: list<array<string, string|null>>, total?: int, moreUrl?: string|null}|null
+     */
+    private function group(array $data, string $key): ?array
+    {
+        foreach ($data['groups'] as $group) {
+            if ($group['key'] === $key) {
+                return $group;
+            }
+        }
+
+        return null;
+    }
+
+    private function persistBankTransaction(string $sender, string $variableSymbol, int $amountInHaler): void
+    {
+        $now = new \DateTimeImmutable('2025-06-14 10:00:00');
+        $this->entityManager->persist(new BankTransaction(
+            id: \Symfony\Component\Uid\Uuid::v7(),
+            fioTransactionId: 'test-'.$variableSymbol,
+            amount: $amountInHaler,
+            currency: 'CZK',
+            variableSymbol: $variableSymbol,
+            senderAccountNumber: '123456789/0800',
+            senderName: $sender,
+            transactionDate: $now,
+            comment: null,
+            createdAt: $now,
+        ));
+        $this->entityManager->flush();
     }
 
     private function loginAs(string $email): void

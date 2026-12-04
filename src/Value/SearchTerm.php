@@ -30,13 +30,15 @@ final readonly class SearchTerm
     private const string UUID_PATTERN = '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i';
 
     /**
-     * @param list<string> $tokens folded tokens, each LIKE-escaped (no wildcards)
-     * @param string|null  $idKey  dash-less lowercase hex: a whole pasted UUID (also
-     *                             out of a pasted portal URL) or a typed prefix of one
-     *                             — order / contract numbers are the first 8 chars
-     * @param string|null  $digits the digits of a number typed with separators
-     *                             ("777 123 456", "+420 777-123-456"), so it matches
-     *                             as one number instead of three loose tokens
+     * @param list<string> $tokens        folded tokens, each LIKE-escaped (no wildcards)
+     * @param string|null  $idKey         dash-less lowercase hex: a whole pasted UUID (also
+     *                                    out of a pasted portal URL) or a typed prefix of one
+     *                                    — order / contract numbers are the first 8 chars
+     * @param string|null  $digits        the digits of a number typed with separators
+     *                                    ("777 123 456", "+420 777-123-456"), so it matches
+     *                                    as one number instead of three loose tokens
+     * @param int|null     $amountInHaler the term read as a CZK amount ("1 200",
+     *                                    "1200 Kč", "1 200,50") — bank payments
      */
     private function __construct(
         public string $raw,
@@ -44,6 +46,7 @@ final readonly class SearchTerm
         public array $tokens,
         public ?string $idKey = null,
         public ?string $digits = null,
+        public ?int $amountInHaler = null,
     ) {
     }
 
@@ -101,7 +104,7 @@ final readonly class SearchTerm
 
         // `folded` (the exact-match key) without the labels / duplicates, so
         // "VS 7800000001" ranks as an exact VS hit.
-        return new self($raw, implode(' ', $clean), $tokens, self::idKey($folded), self::digits($raw));
+        return new self($raw, implode(' ', $clean), $tokens, self::idKey($folded), self::digits($raw), self::amountInHaler($folded));
     }
 
     /**
@@ -118,6 +121,17 @@ final readonly class SearchTerm
         }
 
         return null;
+    }
+
+    private static function amountInHaler(string $folded): ?int
+    {
+        $candidate = str_replace([' ', "\u{a0}"], '', (string) preg_replace('/\s*(kc|czk|,-)$/', '', $folded));
+
+        if (1 !== preg_match('/^(\d{1,7})(?:[.,](\d{1,2}))?$/', $candidate, $m)) {
+            return null;
+        }
+
+        return (int) $m[1] * 100 + (int) str_pad($m[2] ?? '0', 2, '0');
     }
 
     private static function digits(string $raw): ?string

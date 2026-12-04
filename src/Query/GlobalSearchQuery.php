@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Query;
 
+use App\Enum\BankTransactionStatus;
 use App\Enum\OrderStatus;
 use App\Repository\GlobalSearchRepository;
 use App\Repository\StorageRepository;
 use App\Service\Customer\CustomerDisplayName;
 use App\Service\Storage\StorageOccupancyService;
+use App\Value\SearchTerm;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
@@ -21,6 +23,10 @@ final readonly class GlobalSearchQuery
     private const int CUSTOMER_LIMIT = 5;
     private const int STORAGE_LIMIT = 5;
     private const int PLACE_LIMIT = 3;
+    private const int BANK_LIMIT = 4;
+
+    /** Default group order; a stronger top hit moves a group ahead (see {@see self::sortGroups()}). */
+    private const array GROUP_ORDER = ['orders', 'customers', 'storages', 'places', 'bank'];
 
     public function __construct(
         private GlobalSearchRepository $repository,
@@ -34,15 +40,28 @@ final readonly class GlobalSearchQuery
     public function __invoke(GlobalSearch $query): GlobalSearchResult
     {
         $term = $query->term;
-        $scope = $query->landlordScope;
-        $isAdmin = null === $scope;
-        $now = $this->clock->now();
+        $isAdmin = null === $query->landlordScope;
 
-        $topScores = [];
+        $groups = array_filter([
+            $this->orders($query),
+            $this->customers($query),
+            $this->storages($query),
+            $this->places($query),
+            // Bank data is admin-only: landlords have no bank page and no scope on it.
+            $isAdmin ? $this->bankTransactions($query) : null,
+        ]);
 
-        $orders = [];
-        foreach ($this->repository->searchOrders($term, $scope, self::ORDER_LIMIT) as $row) {
-            $topScores['orders'] ??= (int) $row['score'];
+        return new GlobalSearchResult($term->raw, $this->sortGroups(array_values($groups)));
+    }
+
+    private function orders(GlobalSearch $query): ?GlobalSearchGroup
+    {
+        $term = $query->term;
+        $isAdmin = null === $query->landlordScope;
+        $rows = $this->repository->searchOrders($term, $query->landlordScope, self::ORDER_LIMIT);
+
+        $hits = [];
+        foreach ($rows as $row) {
             $status = OrderStatus::from($row['status']);
 
             $meta = ['Č. '.strtoupper(substr($row['id'], 0, 8))];
@@ -56,20 +75,40 @@ final readonly class GlobalSearchQuery
             }
             $meta[] = $this->formatPeriod($row['start_date'], $row['end_date']);
 
-            $orders[] = new GlobalSearchHit(
+            $title = CustomerDisplayName::resolve(trim($row['first_name'].' '.$row['last_name']), $row['company_name']);
+            $subtitle = sprintf('Jednotka %s · %s · %s', $row['storage_number'], $row['storage_type_name'], $row['place_name']);
+
+            // Matched on the customer's e-mail, which an order row doesn't
+            // show? Show it, so it's clear (and highlighted) why it matched.
+            if ($this->matchesOnlyHidden($term, $title.' '.$subtitle.' '.implode(' ', $meta), $row['email'])) {
+                $meta[] = $row['email'];
+            }
+
+            $hits[] = new GlobalSearchHit(
                 type: 'order',
                 id: $row['id'],
-                title: CustomerDisplayName::resolve(trim($row['first_name'].' '.$row['last_name']), $row['company_name']),
+                title: $title,
                 url: $this->urlGenerator->generate($isAdmin ? 'admin_order_detail' : 'portal_landlord_order_detail', ['id' => $row['id']]),
-                subtitle: sprintf('Jednotka %s · %s · %s', $row['storage_number'], $row['storage_type_name'], $row['place_name']),
+                subtitle: $subtitle,
                 meta: implode(' · ', $meta),
                 badge: $status->label(),
                 tone: $this->orderTone($status),
             );
         }
 
-        $customers = [];
-        foreach ($this->repository->searchCustomers($term, $scope, $now, self::CUSTOMER_LIMIT) as $row) {
+        // Only the admin order list takes a search parameter.
+        return $this->group('orders', 'Objednávky', $hits, $rows, $isAdmin
+            ? $this->urlGenerator->generate('admin_orders_list', ['q' => $term->raw])
+            : null);
+    }
+
+    private function customers(GlobalSearch $query): ?GlobalSearchGroup
+    {
+        $isAdmin = null === $query->landlordScope;
+        $rows = $this->repository->searchCustomers($query->term, $query->landlordScope, $this->clock->now(), self::CUSTOMER_LIMIT);
+
+        $hits = [];
+        foreach ($rows as $row) {
             // Landlords have no customer page — the hit opens the customer's
             // newest order on one of the landlord's storages (always present,
             // the landlord scope requires one).
@@ -81,12 +120,11 @@ final readonly class GlobalSearchQuery
                 continue;
             }
 
-            $topScores['customers'] ??= $row['score'];
             $fullName = trim($row['first_name'].' '.$row['last_name']);
-            $isCompany = CustomerDisplayName::isCompany($row['company_name']);
+            $isStaff = $row['is_admin'] || $row['is_landlord'];
 
             $subtitle = array_filter([
-                $isCompany ? $fullName : null,
+                CustomerDisplayName::isCompany($row['company_name']) ? $fullName : null,
                 $row['email'],
                 $row['phone'],
             ]);
@@ -94,16 +132,19 @@ final readonly class GlobalSearchQuery
             $meta = array_filter([
                 null !== $row['company_id'] && '' !== $row['company_id'] ? 'IČO '.$row['company_id'] : null,
                 $row['active_contract_count'] > 0 ? $this->plural($row['active_contract_count'], 'aktivní smlouva', 'aktivní smlouvy', 'aktivních smluv') : null,
-                $this->plural($row['order_count'], 'objednávka', 'objednávky', 'objednávek'),
+                // "0 objednávek" on an admin / landlord account is noise.
+                $isStaff && 0 === $row['order_count'] ? null : $this->plural($row['order_count'], 'objednávka', 'objednávky', 'objednávek'),
             ]);
 
             [$badge, $tone] = match (true) {
                 $row['deactivated'] => ['Deaktivován', GlobalSearchHit::TONE_RED],
+                $isAdmin && $row['is_admin'] => ['Admin', GlobalSearchHit::TONE_GRAY],
+                $isAdmin && $row['is_landlord'] => ['Pronajímatel', GlobalSearchHit::TONE_BLUE],
                 $row['active_contract_count'] > 0 => ['Aktivní nájem', GlobalSearchHit::TONE_GREEN],
                 default => [null, GlobalSearchHit::TONE_GRAY],
             };
 
-            $customers[] = new GlobalSearchHit(
+            $hits[] = new GlobalSearchHit(
                 type: 'customer',
                 id: $row['id'],
                 title: CustomerDisplayName::resolve($fullName, $row['company_name']),
@@ -115,26 +156,34 @@ final readonly class GlobalSearchQuery
             );
         }
 
+        return $this->group('customers', 'Zákazníci', $hits, $rows, $isAdmin
+            ? $this->urlGenerator->generate('portal_users_list', ['q' => $query->term->raw])
+            : null);
+    }
+
+    private function storages(GlobalSearch $query): ?GlobalSearchGroup
+    {
+        $isAdmin = null === $query->landlordScope;
+        $now = $this->clock->now();
+
         // Badge, tenant and link come from the same occupancy model as the
         // storage list (contracts / pending orders / blocks as of today) — the
         // stored `storage.status` column can lag behind it.
-        $storageRows = $this->repository->searchStorages($term, $scope, $now, self::STORAGE_LIMIT);
-        $storageEntities = $this->storageRepository->findByIds(array_map(
+        $rows = $this->repository->searchStorages($query->term, $query->landlordScope, $now, self::STORAGE_LIMIT);
+        $entities = $this->storageRepository->findByIds(array_map(
             static fn (array $row): Uuid => Uuid::fromString($row['id']),
-            $storageRows,
+            $rows,
         ));
-        $views = $this->occupancyService->currentViews(array_values($storageEntities), $now);
+        $views = $this->occupancyService->currentViews(array_values($entities), $now);
 
-        $storages = [];
-        foreach ($storageRows as $row) {
+        $hits = [];
+        foreach ($rows as $row) {
             $view = $views[$row['id']] ?? null;
             if (null === $view) {
                 continue;
             }
-            $topScores['storages'] ??= $row['score'];
 
             $runningOrder = $view->currentContract->order ?? $view->currentOrder;
-            $orderRoute = $isAdmin ? 'admin_order_detail' : 'portal_landlord_order_detail';
 
             [$badge, $tone] = match (true) {
                 null !== $view->currentContract && $view->isTerminating => ['Končí', GlobalSearchHit::TONE_AMBER],
@@ -157,10 +206,10 @@ final readonly class GlobalSearchQuery
             // A rented / reserved unit opens its order — that is what people
             // look a unit up for. A free or blocked one opens the unit itself.
             $url = null !== $runningOrder
-                ? $this->urlGenerator->generate($orderRoute, ['id' => $runningOrder->id->toRfc4122()])
+                ? $this->urlGenerator->generate($isAdmin ? 'admin_order_detail' : 'portal_landlord_order_detail', ['id' => $runningOrder->id->toRfc4122()])
                 : $this->urlGenerator->generate('portal_storages_edit', ['id' => $row['id']]);
 
-            $storages[] = new GlobalSearchHit(
+            $hits[] = new GlobalSearchHit(
                 type: 'storage',
                 id: $row['id'],
                 title: sprintf('Jednotka %s', $row['number']),
@@ -172,11 +221,16 @@ final readonly class GlobalSearchQuery
             );
         }
 
-        $places = [];
-        foreach ($this->repository->searchPlaces($term, $scope, self::PLACE_LIMIT) as $row) {
-            $topScores['places'] ??= $row['score'];
+        return $this->group('storages', 'Skladovací jednotky', $hits, $rows);
+    }
 
-            $places[] = new GlobalSearchHit(
+    private function places(GlobalSearch $query): ?GlobalSearchGroup
+    {
+        $rows = $this->repository->searchPlaces($query->term, $query->landlordScope, self::PLACE_LIMIT);
+
+        $hits = [];
+        foreach ($rows as $row) {
+            $hits[] = new GlobalSearchHit(
                 type: 'place',
                 id: $row['id'],
                 title: $row['name'],
@@ -187,32 +241,103 @@ final readonly class GlobalSearchQuery
             );
         }
 
-        return new GlobalSearchResult(
-            query: $term->raw,
-            orders: $orders,
-            customers: $customers,
-            storages: $storages,
-            places: $places,
-            groupOrder: $this->groupOrder($topScores),
+        return $this->group('places', 'Pobočky', $hits, $rows);
+    }
+
+    private function bankTransactions(GlobalSearch $query): ?GlobalSearchGroup
+    {
+        $rows = $this->repository->searchBankTransactions($query->term, self::BANK_LIMIT);
+
+        $hits = [];
+        foreach ($rows as $row) {
+            $status = BankTransactionStatus::from($row['status']);
+
+            // The bank page hides ignored rows under "all", so link the tab the
+            // row is actually listed in; the anchor scrolls to + highlights it.
+            $url = $this->urlGenerator->generate('admin_bank_payments', BankTransactionStatus::IGNORED === $status ? ['filter' => 'ignored'] : [])
+                .'#tx-'.$row['id'];
+
+            $hits[] = new GlobalSearchHit(
+                type: 'bank',
+                id: $row['id'],
+                title: sprintf('%s Kč · %s', $this->formatAmount($row['amount']), $row['sender_name'] ?? 'neznámý odesílatel'),
+                url: $url,
+                subtitle: implode(' · ', array_filter([
+                    (new \DateTimeImmutable($row['transaction_date']))->format('j. n. Y'),
+                    null !== $row['variable_symbol'] ? 'VS '.$row['variable_symbol'] : 'bez VS',
+                    $row['sender_account_number'],
+                ])),
+                badge: $status->label(),
+                tone: match ($status) {
+                    BankTransactionStatus::MATCHED => GlobalSearchHit::TONE_GREEN,
+                    BankTransactionStatus::UNMATCHED => GlobalSearchHit::TONE_AMBER,
+                    BankTransactionStatus::AMOUNT_MISMATCH => GlobalSearchHit::TONE_RED,
+                    BankTransactionStatus::IGNORED => GlobalSearchHit::TONE_GRAY,
+                },
+            );
+        }
+
+        return $this->group('bank', 'Bankovní platby', $hits, $rows, $this->urlGenerator->generate('admin_bank_payments'));
+    }
+
+    /**
+     * @param list<GlobalSearchHit>                    $hits
+     * @param list<array{score: int, total: int, ...}> $rows
+     */
+    private function group(string $key, string $label, array $hits, array $rows, ?string $moreUrl = null): ?GlobalSearchGroup
+    {
+        if ([] === $hits) {
+            return null;
+        }
+
+        $total = $rows[0]['total'] ?? count($hits);
+
+        return new GlobalSearchGroup(
+            key: $key,
+            label: $label,
+            hits: $hits,
+            total: max($total, count($hits)),
+            topScore: $rows[0]['score'] ?? 0,
+            // The link only matters when the palette had to cut the list short.
+            moreUrl: $total > count($hits) ? $moreUrl : null,
         );
     }
 
     /**
-     * Default order is orders → customers → storages → places; a group whose
-     * best hit is a stronger identifier match moves ahead (stable sort, so
-     * ties keep the default order). Typing "24" therefore leads with unit 24.
+     * Default order is {@see self::GROUP_ORDER}; a group whose best hit is a
+     * stronger identifier match moves ahead (stable), so typing "24" leads
+     * with unit 24 and pasting a link leads with what it points to.
      *
-     * @param array<string, int> $topScores
+     * @param list<GlobalSearchGroup> $groups
      *
-     * @return list<string>
+     * @return list<GlobalSearchGroup>
      */
-    private function groupOrder(array $topScores): array
+    private function sortGroups(array $groups): array
     {
-        $order = ['orders', 'customers', 'storages', 'places'];
+        $position = array_flip(self::GROUP_ORDER);
 
-        usort($order, static fn (string $a, string $b): int => ($topScores[$b] ?? -1) <=> ($topScores[$a] ?? -1));
+        usort($groups, static fn (GlobalSearchGroup $a, GlobalSearchGroup $b): int => [$b->topScore, $position[$a->key]] <=> [$a->topScore, $position[$b->key]]);
 
-        return $order;
+        return $groups;
+    }
+
+    /**
+     * True when some search token is absent from the visible text but occurs
+     * in $hidden — i.e. the row matched on a field it doesn't display.
+     */
+    private function matchesOnlyHidden(SearchTerm $term, string $visible, string $hidden): bool
+    {
+        $visible = SearchTerm::fold($visible);
+        $hidden = SearchTerm::fold($hidden);
+
+        foreach ($term->tokens as $token) {
+            $plain = stripcslashes($token);
+            if (!str_contains($visible, $plain) && str_contains($hidden, $plain)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function formatPeriod(string $start, ?string $end): string
@@ -224,6 +349,13 @@ final readonly class GlobalSearchQuery
         }
 
         return sprintf('%s – %s', $from, (new \DateTimeImmutable($end))->format('j. n. Y'));
+    }
+
+    private function formatAmount(int $haler): string
+    {
+        $decimals = 0 === $haler % 100 ? 0 : 2;
+
+        return number_format($haler / 100, $decimals, ',', ' ');
     }
 
     private function orderTone(OrderStatus $status): string

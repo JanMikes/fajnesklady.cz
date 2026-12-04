@@ -31,6 +31,8 @@ const ICONS = {
     place: 'M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0zM15 11a3 3 0 11-6 0 3 3 0 016 0z',
     page: 'M13 7l5 5m0 0l-5 5m5-5H6',
     query: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z',
+    bank: 'M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z',
+    more: 'M4 6h16M4 12h16M4 18h7',
     enter: 'M9 10l-5 5 5 5M20 4v7a4 4 0 01-4 4H4',
 };
 const ICON_TONES = {
@@ -40,7 +42,32 @@ const ICON_TONES = {
     place: 'bg-emerald-50 text-emerald-600',
     page: 'bg-gray-100 text-gray-500',
     query: 'bg-gray-100 text-gray-400',
+    bank: 'bg-violet-50 text-violet-600',
+    more: 'bg-white text-gray-400 ring-1 ring-inset ring-gray-200',
 };
+
+// Same labels App\Value\SearchTerm ignores ("#01A0…", "VS 7800…", "Č. …").
+const NOISE_TOKENS = new Set(['c.', 'c', 'cislo', 'c.j.', 'vs', 'vs.', 'vs:', 'objednavka', 'smlouva', 'jednotka', 'id', 'id:']);
+
+function searchTokens(query) {
+    return fold(query ?? '')
+        .split(' ')
+        .map((t) => t.replace(/^#+/, ''))
+        // Single characters (e.g. the "1" of "1 234") would light up noise.
+        .filter((t) => t.length >= 2 && !NOISE_TOKENS.has(t));
+}
+
+/**
+ * Appends a text fragment (`#:~:text=`) so the browser highlights + scrolls
+ * to `text` on the opened page (Chrome / Edge / Safari / Firefox 131+; others
+ * ignore it). Keeps an existing #anchor. `-`, `&` and `,` are fragment syntax
+ * and must be percent-encoded.
+ */
+function withTextFragment(url, text) {
+    if (!url || !text) return url;
+    const encoded = encodeURIComponent(text).replace(/-/g, '%2D');
+    return url.includes('#') ? `${url}:~:text=${encoded}` : `${url}#:~:text=${encoded}`;
+}
 const BADGE_TONES = {
     green: 'bg-green-50 text-green-700 ring-green-600/20',
     amber: 'bg-amber-50 text-amber-700 ring-amber-600/20',
@@ -339,13 +366,19 @@ export default class extends Controller {
         if (newTab) {
             // Without the 'noopener' feature so a blocked popup is detectable
             // (null); the opener link is cut by hand instead.
-            const tab = window.open(option.hit.url, '_blank');
+            const tab = window.open(option.href ?? option.hit.url, '_blank');
             if (tab) {
                 tab.opener = null;
                 return;
             }
         }
-        window.location.assign(option.hit.url);
+        const target = new URL(option.href ?? option.hit.url, window.location.href);
+        window.location.assign(target.href);
+        // Same page (only the #fragment differs) → no reload happens; close so
+        // the page (and an anchored row) is visible.
+        if (target.pathname === window.location.pathname && target.search === window.location.search) {
+            this.close();
+        }
     }
 
     // ── recents (localStorage, per user) ────────────────────────────────
@@ -376,7 +409,7 @@ export default class extends Controller {
         if (query.length >= MIN_QUERY_LENGTH && option.kind !== 'recent') {
             recents.queries = [query, ...recents.queries.filter((q) => fold(q) !== fold(query))].slice(0, MAX_RECENT_QUERIES);
         }
-        if (option.hit.type !== 'page') {
+        if (option.hit.type !== 'page' && option.hit.type !== 'more') {
             const { type, title, subtitle, url } = option.hit;
             // A customer's subtitle is their e-mail / phone — keep personal data
             // out of localStorage (it outlives the session); order / unit /
@@ -449,7 +482,19 @@ export default class extends Controller {
         const groups = Array.isArray(data.groups) ? data.groups : [];
 
         for (const group of groups) {
-            this.appendGroup(group.label, group.hits.map((hit) => ({ kind: 'hit', hit })), query);
+            const entries = group.hits.map((hit) => ({ kind: 'hit', hit }));
+            if (group.moreUrl) {
+                entries.push({
+                    kind: 'more',
+                    hit: {
+                        type: 'more',
+                        title: 'Otevřít v seznamu',
+                        subtitle: `Všechny výsledky pro „${query}“`,
+                        url: group.moreUrl,
+                    },
+                });
+            }
+            this.appendGroup(group.label, entries, query, null, { shown: group.hits.length, total: group.total ?? group.hits.length });
         }
 
         const pages = this.matchPages(query);
@@ -538,7 +583,7 @@ export default class extends Controller {
             .map((page) => ({ type: 'page', title: page.label, subtitle: null, url: page.url }));
     }
 
-    appendGroup(label, entries, query, action = null) {
+    appendGroup(label, entries, query, action = null, counts = null) {
         const section = el('div', 'py-2');
         section.setAttribute('role', 'presentation');
 
@@ -546,6 +591,9 @@ export default class extends Controller {
         const headingId = `global-search-group-${this.resultsTarget.children.length}`;
         const heading = el('p', 'text-[0.7rem] font-semibold uppercase tracking-wider text-gray-400', label);
         heading.id = headingId;
+        if (counts && counts.total > counts.shown) {
+            heading.appendChild(el('span', 'ml-1.5 normal-case tracking-normal font-normal text-gray-400', `${counts.shown} z ${counts.total}`));
+        }
         header.appendChild(heading);
         if (action) {
             const button = el('button', 'text-xs text-gray-400 hover:text-gray-700 hover:underline focus:outline-none focus-visible:underline', action.label);
@@ -571,14 +619,16 @@ export default class extends Controller {
     renderOption(entry, query) {
         const index = this.options.length;
         const isQuery = entry.kind === 'query';
+        const isMore = entry.kind === 'more';
         const hit = isQuery ? { type: 'query', title: entry.query, url: null } : entry.hit;
+        // Labels of the "open in list" row are ours, not data — don't mark them.
+        const markQuery = isMore ? '' : query;
 
         const option = el(isQuery ? 'div' : 'a', 'global-search-option group');
         option.id = `global-search-option-${index}`;
         option.setAttribute('role', 'option');
         option.setAttribute('aria-selected', 'false');
         option.tabIndex = -1;
-        if (!isQuery) option.href = hit.url;
 
         const iconBox = el('span', `flex-shrink-0 h-9 w-9 rounded-lg flex items-center justify-center ${ICON_TONES[hit.type] ?? ICON_TONES.page}`);
         iconBox.appendChild(icon(ICONS[hit.type] ? hit.type : 'page', 'h-5 w-5'));
@@ -587,7 +637,7 @@ export default class extends Controller {
         const text = el('span', 'flex-1 min-w-0');
         const titleRow = el('span', 'flex items-center gap-2 min-w-0');
         const title = el('span', 'truncate text-sm font-medium text-gray-900');
-        this.highlight(title, hit.title, query);
+        this.highlight(title, hit.title, markQuery);
         titleRow.appendChild(title);
         if (hit.badge) {
             titleRow.appendChild(el('span',
@@ -598,12 +648,12 @@ export default class extends Controller {
 
         if (hit.subtitle) {
             const subtitle = el('span', 'block truncate text-xs text-gray-500 mt-0.5');
-            this.highlight(subtitle, hit.subtitle, query);
+            this.highlight(subtitle, hit.subtitle, markQuery);
             text.appendChild(subtitle);
         }
         if (hit.meta) {
             const meta = el('span', 'block truncate text-xs text-gray-400 mt-0.5 tabular-nums');
-            this.highlight(meta, hit.meta, query);
+            this.highlight(meta, hit.meta, markQuery);
             text.appendChild(meta);
         }
         option.appendChild(text);
@@ -612,7 +662,16 @@ export default class extends Controller {
         enter.appendChild(icon('enter', 'h-4 w-4'));
         option.appendChild(enter);
 
-        const record = isQuery ? { el: option, kind: 'query', query: entry.query } : { el: option, kind: entry.kind, hit };
+        // Highlight the matched word on the opened page too (server hits only —
+        // pages / "open in list" rows have no matched data to point at).
+        let href = null;
+        if (!isQuery) {
+            const word = entry.kind === 'hit' && hit.type !== 'page' ? this.matchedWord(text) : null;
+            href = withTextFragment(hit.url, word);
+            option.href = href;
+        }
+
+        const record = isQuery ? { el: option, kind: 'query', query: entry.query } : { el: option, kind: entry.kind, hit, href };
         option.addEventListener('mousemove', () => {
             if (this.activeIndex !== index) this.setActive(index, false);
         });
@@ -633,9 +692,31 @@ export default class extends Controller {
         return option;
     }
 
+    /**
+     * The whole word around the first <mark> in `container` — text fragments
+     * only match at word boundaries, so a typed "nov" must point at "Novák".
+     */
+    matchedWord(container) {
+        const mark = container.querySelector('mark');
+        if (!mark) return null;
+        const line = mark.parentNode.textContent;
+        let offset = 0;
+        for (const node of mark.parentNode.childNodes) {
+            if (node === mark) break;
+            offset += node.textContent.length;
+        }
+        const isBoundary = (ch) => /[\s·,;:()„“"]/.test(ch);
+        let start = offset;
+        let end = offset + mark.textContent.length;
+        while (start > 0 && !isBoundary(line[start - 1])) start--;
+        while (end < line.length && !isBoundary(line[end])) end++;
+        const word = line.slice(start, end).trim();
+        return word.length >= 2 ? word : null;
+    }
+
     /** Appends `value` to `node`, wrapping each search token occurrence in <mark>. */
     highlight(node, value, query) {
-        const tokens = fold(query ?? '').split(' ').filter((t) => t.length >= 1).sort((a, b) => b.length - a.length);
+        const tokens = searchTokens(query).sort((a, b) => b.length - a.length);
         if (!tokens.length) {
             node.textContent = value;
             return;

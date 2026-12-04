@@ -45,7 +45,7 @@ final class GlobalSearchRepository
      * `contract_key` is the dash-less contract id (to tell the user a contract
      * number matched); GoPay ids are searchable for admins only.
      *
-     * @return list<array{id: string, status: string, start_date: string, end_date: string|null, variable_symbol: string|null, first_name: string, last_name: string, company_name: string|null, email: string, storage_number: string, storage_type_name: string, place_name: string, contract_key: string|null, score: int}>
+     * @return list<array{id: string, status: string, start_date: string, end_date: string|null, variable_symbol: string|null, first_name: string, last_name: string, company_name: string|null, email: string, storage_number: string, storage_type_name: string, place_name: string, contract_key: string|null, score: int, total: int}>
      */
     public function searchOrders(SearchTerm $term, ?Uuid $landlordId, int $limit): array
     {
@@ -113,6 +113,7 @@ final class GlobalSearchRepository
             'place_name' => (string) $row['place_name'],
             'contract_key' => self::nullableString($row['contract_key']),
             'score' => (int) $row['score'],
+            'total' => (int) $row['total'],
         ], $rows);
     }
 
@@ -121,7 +122,7 @@ final class GlobalSearchRepository
      * landlord owns; `latest_order_id` is the newest such order (the landlord
      * has no customer page, so the hit opens that order).
      *
-     * @return list<array{id: string, first_name: string, last_name: string, company_name: string|null, company_id: string|null, email: string, phone: string|null, deactivated: bool, order_count: int, active_contract_count: int, latest_order_id: string|null, score: int}>
+     * @return list<array{id: string, first_name: string, last_name: string, company_name: string|null, company_id: string|null, email: string, phone: string|null, deactivated: bool, is_admin: bool, is_landlord: bool, order_count: int, active_contract_count: int, latest_order_id: string|null, score: int, total: int}>
      */
     public function searchCustomers(SearchTerm $term, ?Uuid $landlordId, \DateTimeImmutable $now, int $limit): array
     {
@@ -138,6 +139,8 @@ final class GlobalSearchRepository
             SELECT
                 u.id::text AS id, u.first_name, u.last_name, u.company_name, u.company_id, u.email, u.phone,
                 (u.deactivated_at IS NOT NULL) AS deactivated, u.created_at,
+                (u.roles::jsonb @> '["ROLE_ADMIN"]'::jsonb) AS is_admin,
+                (u.roles::jsonb @> '["ROLE_LANDLORD"]'::jsonb) AS is_landlord,
                 (SELECT COUNT(*) {$scopedOrders}) AS order_count,
                 (SELECT COUNT(*) FROM contract c JOIN storage s3 ON s3.id = c.storage_id
                     WHERE c.user_id = u.id AND c.terminated_at IS NULL
@@ -176,17 +179,20 @@ final class GlobalSearchRepository
             'email' => (string) $row['email'],
             'phone' => self::nullableString($row['phone']),
             'deactivated' => (bool) $row['deactivated'],
+            'is_admin' => (bool) $row['is_admin'],
+            'is_landlord' => (bool) $row['is_landlord'],
             'order_count' => (int) $row['order_count'],
             'active_contract_count' => (int) $row['active_contract_count'],
             'latest_order_id' => self::nullableString($row['latest_order_id']),
             'score' => (int) $row['score'],
+            'total' => (int) $row['total'],
         ], $rows);
     }
 
     /**
      * `tenant_*` / `current_order_id` describe the contract running today, if any.
      *
-     * @return list<array{id: string, number: string, status: string, storage_type_name: string, place_id: string, place_name: string, tenant_first_name: string|null, tenant_last_name: string|null, tenant_company_name: string|null, current_order_id: string|null, score: int}>
+     * @return list<array{id: string, number: string, status: string, storage_type_name: string, place_id: string, place_name: string, tenant_first_name: string|null, tenant_last_name: string|null, tenant_company_name: string|null, current_order_id: string|null, score: int, total: int}>
      */
     public function searchStorages(SearchTerm $term, ?Uuid $landlordId, \DateTimeImmutable $now, int $limit): array
     {
@@ -243,13 +249,14 @@ final class GlobalSearchRepository
             'tenant_company_name' => self::nullableString($row['tenant_company_name']),
             'current_order_id' => self::nullableString($row['current_order_id']),
             'score' => (int) $row['score'],
+            'total' => (int) $row['total'],
         ], $rows);
     }
 
     /**
      * A landlord sees places where they own a storage or hold a {@see \App\Entity\PlaceAccess}.
      *
-     * @return list<array{id: string, name: string, address: string|null, city: string, is_active: bool, score: int}>
+     * @return list<array{id: string, name: string, address: string|null, city: string, is_active: bool, score: int, total: int}>
      */
     public function searchPlaces(SearchTerm $term, ?Uuid $landlordId, int $limit): array
     {
@@ -280,6 +287,66 @@ final class GlobalSearchRepository
             'city' => (string) $row['city'],
             'is_active' => (bool) $row['is_active'],
             'score' => (int) $row['score'],
+            'total' => (int) $row['total'],
+        ], $rows);
+    }
+
+    /**
+     * Admin only (the caller enforces it — bank data has no landlord scope).
+     * Typed amounts ("1 200", "1200 Kč") match the transaction amount exactly.
+     *
+     * @return list<array{id: string, status: string, amount: int, variable_symbol: string|null, sender_name: string|null, sender_account_number: string|null, transaction_date: string, paired_order_id: string|null, score: int, total: int}>
+     */
+    public function searchBankTransactions(SearchTerm $term, int $limit): array
+    {
+        $haystack = SearchTerm::sqlFold("concat_ws(' ',
+            bt.variable_symbol, bt.sender_name, bt.sender_account_number,
+            regexp_replace(coalesce(bt.sender_account_number, ''), '\\D', '', 'g'),
+            bt.comment, bt.fio_transaction_id
+        )");
+
+        $amountMatch = null !== $term->amountInHaler ? 'bt.amount = :amount' : 'FALSE';
+
+        $inner = <<<SQL
+            SELECT
+                bt.id::text AS id, bt.status, bt.amount, bt.variable_symbol, bt.sender_name,
+                bt.sender_account_number, bt.transaction_date, bt.paired_order_id::text AS paired_order_id,
+                {$haystack} AS haystack,
+                ({$amountMatch}) AS amount_hit,
+                ' ' || replace(bt.id::text, '-', '') AS id_keys,
+                CASE
+                    WHEN lower(bt.variable_symbol) = :exact THEN 100
+                    WHEN {$amountMatch} THEN 90
+                    WHEN bt.variable_symbol LIKE :prefix THEN 60
+                    ELSE 0
+                END AS score
+            FROM bank_transaction bt
+            SQL;
+
+        $extra = null !== $term->amountInHaler ? ['amount' => $term->amountInHaler] : [];
+
+        // An amount hit counts as a match on its own, next to the token match.
+        $rows = $this->fetch(
+            $inner,
+            "(x.status = 'unmatched') DESC, x.transaction_date DESC",
+            $term,
+            null,
+            $limit,
+            $extra,
+            null !== $term->amountInHaler ? 'x.amount_hit' : null,
+        );
+
+        return array_map(static fn (array $row): array => [
+            'id' => (string) $row['id'],
+            'status' => (string) $row['status'],
+            'amount' => (int) $row['amount'],
+            'variable_symbol' => self::nullableString($row['variable_symbol']),
+            'sender_name' => self::nullableString($row['sender_name']),
+            'sender_account_number' => self::nullableString($row['sender_account_number']),
+            'transaction_date' => (string) $row['transaction_date'],
+            'paired_order_id' => self::nullableString($row['paired_order_id']),
+            'score' => (int) $row['score'],
+            'total' => (int) $row['total'],
         ], $rows);
     }
 
@@ -302,7 +369,7 @@ final class GlobalSearchRepository
      *
      * @return list<array<string, mixed>>
      */
-    private function fetch(string $inner, string $orderTail, SearchTerm $term, ?Uuid $landlordId, int $limit, array $extraParams = []): array
+    private function fetch(string $inner, string $orderTail, SearchTerm $term, ?Uuid $landlordId, int $limit, array $extraParams = [], ?string $extraMatch = null): array
     {
         $params = [
             'exact' => $term->folded,
@@ -327,6 +394,10 @@ final class GlobalSearchRepository
             $params['digits'] = '%'.$term->digits.'%';
         }
 
+        if (null !== $extraMatch) {
+            $match[] = $extraMatch;
+        }
+
         $idHit = 'FALSE';
         if (null !== $term->idKey) {
             // id_keys is " key1 key2", so "% <prefix>%" anchors at a key start.
@@ -344,7 +415,8 @@ final class GlobalSearchRepository
 
         $sql = sprintf(
             'SELECT * FROM (
-                SELECT x.*, CASE WHEN %1$s THEN %2$d ELSE x.score END AS final_score
+                SELECT x.*, CASE WHEN %1$s THEN %2$d ELSE x.score END AS final_score,
+                    COUNT(*) OVER () AS total_count
                 FROM (%3$s) x
                 WHERE %4$s
             ) r
@@ -361,6 +433,7 @@ final class GlobalSearchRepository
 
         return array_map(static function (array $row): array {
             $row['score'] = $row['final_score'];
+            $row['total'] = $row['total_count'];
 
             return $row;
         }, $rows);

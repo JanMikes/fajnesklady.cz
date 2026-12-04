@@ -54,8 +54,11 @@
                 </thead>
                 <tbody>
                     {% for tx in transactions %}
-                    <tr>
-                        <td class="text-gray-900 whitespace-nowrap">{{ tx.transactionDate|date('d.m.Y') }}</td>
+                    {# Anchor target of the portal search (⌘K) — scrolls to and highlights the row. #}
+                    {# The id sits on the first cell (left edge), not the wide row, so the
+                       anchor jump scrolls only vertically; the row styles itself via :has(). #}
+                    <tr class="has-[:target]:bg-amber-50 has-[:target]:outline-2 has-[:target]:outline-amber-300 has-[:target]:-outline-offset-2">
+                        <td id="tx-{{ tx.id }}" class="scroll-mt-24 text-gray-900 whitespace-nowrap">{{ tx.transactionDate|date('d.m.Y') }}</td>
                         <td class="text-gray-900 whitespace-nowrap">{{ (tx.amount / 100)|number_format(0, ',', ' ') }} Kč</td>
                         <td class="text-gray-500 whitespace-nowrap">{{ tx.variableSymbol ?? '—' }}</td>
                         <td class="text-gray-900">{{ tx.senderName ?? '—' }}</td>
