@@ -51,7 +51,7 @@
                                 {% endif %}
                             </td>
                             <td class="text-gray-700 max-w-xs truncate" title="{{ unavailability.reason }}">{{ unavailability.reason }}</td>
-                            <td class="text-gray-500 text-sm">{{ unavailability.createdBy.fullName }}</td>
+                            <td class="text-gray-500 text-sm">{{ unavailability.createdBy ? unavailability.createdBy.fullName : 'Systém' }}</td>
                             <td class="text-gray-500 text-sm">{{ unavailability.createdAt|date('d.m.Y H:i') }}</td>
                             <td>
                                 <form action="{{ path('portal_unavailabilities_delete', {id: unavailability.id}) }}" method="post" class="inline" onsubmit="return confirm('Opravdu chcete smazat toto blokování?');">

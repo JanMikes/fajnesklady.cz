@@ -12,8 +12,13 @@
      contract                  ?Contract (optional) — its creditBalance explains the
                                     gap when the customer simply OVERPAID: the surplus
                                     is parked as credit, not lost, and is no pairing error.
-   For unlimited-recurring orders the "K zaplacení celkem" row is omitted —
-   the lifetime total is undefined.
+     paymentOverview           OrderPaymentOverview — source of the totals below.
+   "Celkem za pronájem" = what was paid + what is still to be collected
+   (overdue, pending, projected cycles to the CONTRACT's effective end, and a
+   post-termination debt). It used to be the quote for the ORDER's original
+   dates, which stays put after a prolongation or termination and read like an
+   open balance (2026-12-04, order 019f98cd: "6 000 Kč" while 400 Kč was owed).
+   For unlimited-recurring orders the total is omitted — it is undefined.
 #}
 <div>
     <dt class="text-sm font-medium text-gray-500">Zaplaceno</dt>
@@ -43,11 +48,25 @@
     {% endif %}
 </div>
 {% endif %}
+{% if paymentOverview.outstandingTotalInHaler > 0 %}
+    <div>
+        <dt class="text-sm font-medium text-gray-500">Zbývá uhradit</dt>
+        <dd class="mt-1 text-sm font-semibold {{ paymentOverview.overdueTotalInHaler > 0 ? 'text-red-600' : 'text-gray-900' }}">
+            {{ (paymentOverview.outstandingTotalInHaler / 100)|number_format(2, ',', ' ') }} Kč
+        </dd>
+        {% if paymentOverview.overdueTotalInHaler > 0 %}
+            <dd class="mt-0.5 text-xs text-red-600">
+                Z toho po splatnosti {{ (paymentOverview.overdueTotalInHaler / 100)|number_format(2, ',', ' ') }} Kč
+            </dd>
+        {% endif %}
+    </div>
+{% endif %}
 {% if not paymentSchedule.isOpenEnded and paymentSchedule.isRecurring %}
     <div>
-        <dt class="text-sm font-medium text-gray-500">K zaplacení celkem</dt>
+        <dt class="text-sm font-medium text-gray-500">Celkem za pronájem</dt>
         <dd class="mt-1 text-sm text-gray-900 font-semibold">
-            {{ paymentSchedule.totalKnownAmountInCzk|number_format(2, ',', ' ') }} Kč
+            {{ ((paymentOverview.totalPaidInHaler + paymentOverview.outstandingTotalInHaler) / 100)|number_format(2, ',', ' ') }} Kč
         </dd>
+        <dd class="mt-0.5 text-xs text-gray-500">zaplaceno + zbývá uhradit</dd>
     </div>
 {% endif %}

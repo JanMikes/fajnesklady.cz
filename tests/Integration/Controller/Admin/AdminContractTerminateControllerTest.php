@@ -12,7 +12,9 @@ use App\Entity\Storage;
 use App\Entity\StorageType;
 use App\Entity\User;
 use App\Enum\PaymentFrequency;
+use App\Enum\StorageStatus;
 use App\Enum\TerminationReason;
+use App\Repository\StorageUnavailabilityRepository;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
@@ -58,6 +60,18 @@ class AdminContractTerminateControllerTest extends WebTestCase
         $this->entityManager->refresh($contract);
         $this->assertTrue($contract->isTerminated());
         $this->assertSame(TerminationReason::ADMIN, $contract->terminationReason);
+
+        // No-notice termination → the unit is held for the VOP čl. X vacate period.
+        $this->entityManager->refresh($contract->storage);
+        $this->assertSame(StorageStatus::MANUALLY_UNAVAILABLE, $contract->storage->status);
+        /** @var StorageUnavailabilityRepository $holds */
+        $holds = static::getContainer()->get(StorageUnavailabilityRepository::class);
+        $found = $holds->findByStorage($contract->storage);
+        $this->assertCount(1, $found);
+        $this->assertSame(
+            $this->clock->now()->setTime(0, 0)->modify('+15 days')->format('Y-m-d'),
+            $found[0]->endDate?->format('Y-m-d'),
+        );
     }
 
     public function testWithNoticeTerminationAsAdmin(): void

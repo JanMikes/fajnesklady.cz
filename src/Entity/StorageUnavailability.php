@@ -25,9 +25,10 @@ class StorageUnavailability
         private(set) ?\DateTimeImmutable $endDate,
         #[ORM\Column(length: 500)]
         private(set) string $reason,
+        /** Null = created by the system (e.g. the vacate hold after a no-notice termination). */
         #[ORM\ManyToOne(targetEntity: User::class)]
-        #[ORM\JoinColumn(nullable: false)]
-        private(set) User $createdBy,
+        #[ORM\JoinColumn(nullable: true)]
+        private(set) ?User $createdBy,
         #[ORM\Column]
         private(set) \DateTimeImmutable $createdAt,
     ) {

@@ -8,9 +8,12 @@ use App\Repository\ContractRepository;
 use App\Repository\FineRepository;
 use App\Repository\HandoverProtocolRepository;
 use App\Repository\InvoiceRepository;
+use App\Repository\ManualPaymentRequestRepository;
 use App\Repository\OrderRepository;
+use App\Repository\PaymentRefundRepository;
 use App\Repository\PaymentRepository;
 use App\Service\ContractService;
+use App\Service\Order\OrderPaymentOverviewFactory;
 use App\Service\PriceCalculator;
 use App\Service\Security\ContractVoter;
 use App\Service\Security\OrderVoter;
@@ -34,6 +37,9 @@ final class LandlordOrderDetailController extends AbstractController
         private readonly PaymentRepository $paymentRepository,
         private readonly ContractService $contractService,
         private readonly PriceCalculator $priceCalculator,
+        private readonly ManualPaymentRequestRepository $manualPaymentRequestRepository,
+        private readonly PaymentRefundRepository $paymentRefundRepository,
+        private readonly OrderPaymentOverviewFactory $paymentOverviewFactory,
         private readonly ClockInterface $clock,
     ) {
     }
@@ -66,6 +72,15 @@ final class LandlordOrderDetailController extends AbstractController
 
         $fines = null !== $contract ? $this->fineRepository->findByContract($contract) : [];
 
+        $paymentOverview = $this->paymentOverviewFactory->build(
+            order: $order,
+            contract: $contract,
+            payments: $this->paymentRepository->findAllForOrder($order, $contract),
+            requests: null !== $contract ? $this->manualPaymentRequestRepository->findAllByContract($contract) : [],
+            now: $now,
+            refunds: $this->paymentRefundRepository->findByOrder($order),
+        );
+
         return $this->render('portal/landlord/order/detail.html.twig', [
             'order' => $order,
             'storage' => $storage,
@@ -77,6 +92,7 @@ final class LandlordOrderDetailController extends AbstractController
             'canTerminate' => $canTerminate,
             'paymentSchedule' => $paymentSchedule,
             'totalPaid' => $totalPaid,
+            'paymentOverview' => $paymentOverview,
             'now' => $now,
             'handoverProtocol' => $handoverProtocol,
             'fines' => $fines,

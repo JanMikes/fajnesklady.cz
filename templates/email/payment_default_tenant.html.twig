@@ -39,8 +39,33 @@
         {% if hasDebt %}
         <div class="debt-box">
             <p>Neuhrazená částka:</p>
-            <p class="debt-amount">{{ outstandingDebt|number_format(2, ',', ' ') }} Kč</p>
-            <p>Prosíme o úhradu této částky. Budeme Vás kontaktovat s pokyny k platbě.</p>
+            <p class="debt-amount">{{ debtAmountCzk }} Kč</p>
+            <p>Částka odpovídá nájemnému za dny od splatnosti do ukončení smlouvy. Prosíme o její úhradu bankovním převodem:</p>
+            <table style="width: 100%; margin: 10px 0; border-collapse: collapse;">
+                <tr>
+                    <td style="padding: 6px 0; text-align: left;">Číslo účtu:</td>
+                    <td style="padding: 6px 0; font-weight: bold; font-family: monospace; text-align: right;">{{ bankAccount }}</td>
+                </tr>
+                {% if variableSymbol %}
+                <tr>
+                    <td style="padding: 6px 0; text-align: left;">Variabilní symbol:</td>
+                    <td style="padding: 6px 0; font-weight: bold; font-family: monospace; text-align: right;">{{ variableSymbol }}</td>
+                </tr>
+                {% endif %}
+                <tr>
+                    <td style="padding: 6px 0; text-align: left;">Částka:</td>
+                    <td style="padding: 6px 0; font-weight: bold; font-family: monospace; text-align: right;">{{ debtAmountCzk }} Kč</td>
+                </tr>
+            </table>
+            {% if qrCodeDataUri %}
+                <p style="font-size: 14px; color: #666; margin-bottom: 4px;">QR kód pro platbu:</p>
+                <img src="{{ qrCodeDataUri }}" alt="QR platba" style="width: 200px; height: 200px;">
+            {% endif %}
+            {% if variableSymbol %}
+                <p style="font-size: 13px;">Podle variabilního symbolu platbu automaticky spárujeme a dluh se po připsání sám označí jako uhrazený.</p>
+            {% else %}
+                <p style="font-size: 13px;">Pro správné spárování platby nás prosím před úhradou kontaktujte na <a href="mailto:skladmistr@fajnesklady.cz">skladmistr@fajnesklady.cz</a>.</p>
+            {% endif %}
         </div>
         {% endif %}
 
@@ -61,7 +86,7 @@
             </table>
         </div>
 
-        <p><strong>Upozornění dle čl. X VOP:</strong> Skladovací jednotku jste povinni vyklidit do 15 kalendářních dnů od ukončení smlouvy. Po uplynutí této lhůty je Pronajímatel oprávněn jednotku vyklidit na Vaše náklady.</p>
+        <p><strong>Upozornění dle čl. X VOP:</strong> Skladovací jednotku jste povinni vyklidit do {{ vacateDays }} kalendářních dnů od ukončení smlouvy{% if terminatedAt %}, tedy nejpozději do {{ terminatedAt|date_modify('+' ~ vacateDays ~ ' days')|date('d.m.Y') }}{% endif %}. Po uplynutí této lhůty je Pronajímatel oprávněn jednotku vyklidit na Vaše náklady.</p>
 
         <p>Pokud se jednalo o omyl nebo chcete situaci řešit, prosím kontaktujte nás co nejdříve.</p>
 

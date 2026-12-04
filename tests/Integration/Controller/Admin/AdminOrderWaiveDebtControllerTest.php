@@ -66,6 +66,27 @@ class AdminOrderWaiveDebtControllerTest extends WebTestCase
         $this->assertNotNull($this->findAuditRow($contractId, 'debt_waived'));
     }
 
+    public function testOrderDetailShowsTheDebtAsWhatRemainsNotTheOriginalQuote(): void
+    {
+        // 2026-12-04, order 019f98cd: the aggregate showed the ORDER's original
+        // quote ("K zaplacení celkem 6 000 Kč") while only a 400 Kč debt was owed.
+        [$order] = $this->createTerminatedContractWithDebt(50000);
+        $this->entityManager->flush();
+
+        $this->loginAsAdmin();
+        $this->client->request('GET', '/portal/admin/orders/'.$order->id->toRfc4122());
+
+        $this->assertResponseIsSuccessful();
+        $body = (string) $this->client->getResponse()->getContent();
+        $this->assertStringNotContainsString('K zaplacení celkem', $body);
+        // Same figure as the payment table's "Zbývá vybrat" (fixture: 350 Kč
+        // unpaid first payment + the 500 Kč debt), the debt flagged as overdue.
+        $this->assertStringContainsString('Zbývá vybrat: <strong class="text-gray-900">850 Kč', $body);
+        $this->assertMatchesRegularExpression('/Zbývá uhradit<\/dt>\s*<dd[^>]*>\s*850,00 Kč/u', $body);
+        $this->assertStringContainsString('Z toho po splatnosti 500,00 Kč', $body);
+        $this->assertStringContainsString('Celkem za pronájem', $body);
+    }
+
     public function testWaivePartialLeavesRemainder(): void
     {
         [$order, $contract] = $this->createTerminatedContractWithDebt(50000);

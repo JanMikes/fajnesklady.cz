@@ -6,11 +6,16 @@ namespace App\Service;
 
 use App\Entity\Contract;
 use App\Entity\Order;
+use App\Entity\StorageUnavailability;
 use App\Enum\TerminationReason;
 use App\Repository\ContractRepository;
 use App\Repository\HandoverProtocolRepository;
 use App\Repository\ManualPaymentRequestRepository;
+use App\Repository\OrderRepository;
+use App\Repository\StorageUnavailabilityRepository;
 use App\Service\GoPay\GoPayClient;
+use App\Service\Identity\ProvideIdentity;
+use App\Service\Payment\VariableSymbolGenerator;
 
 /**
  * Service for managing contract lifecycle.
@@ -19,6 +24,13 @@ use App\Service\GoPay\GoPayClient;
  */
 final readonly class ContractService
 {
+    /**
+     * VOP čl. X: a tenant who has not cleared the unit by the end of the lease
+     * gets a substitute period of 15 calendar days before the landlord may
+     * clear it. Nobody else may move in during that period.
+     */
+    public const int VACATE_PERIOD_DAYS = 15;
+
     public function __construct(
         private ContractRepository $contractRepository,
         private HandoverProtocolRepository $handoverProtocolRepository,
@@ -26,6 +38,10 @@ final readonly class ContractService
         private ContractDocumentGenerator $documentGenerator,
         private AuditLogger $auditLogger,
         private GoPayClient $goPayClient,
+        private StorageUnavailabilityRepository $unavailabilityRepository,
+        private OrderRepository $orderRepository,
+        private ProvideIdentity $identityProvider,
+        private VariableSymbolGenerator $variableSymbolGenerator,
         private string $contractTemplatePath,
     ) {
     }
@@ -90,6 +106,74 @@ final readonly class ContractService
         if (!$hasIncompleteHandover) {
             $this->auditLogger->logStorageReleased($contract->storage, sprintf('Contract terminated (%s)', $reason->value));
         }
+
+        // The debt e-mail asks for a bank transfer; without a variable symbol
+        // (card orders) the FIO cron could never pair the payment.
+        if ($contract->hasOutstandingDebt() && null === $contract->order->variableSymbol) {
+            $contract->order->assignVariableSymbol($this->variableSymbolGenerator->generate($contract->order->id));
+        }
+
+        if (in_array($reason, [TerminationReason::PAYMENT_FAILURE, TerminationReason::ADMIN], true)) {
+            $this->holdStorageForVacating($contract, $now);
+        }
+    }
+
+    /**
+     * A no-notice termination (non-payment, admin immediate) ends the lease
+     * while the tenant's belongings are usually still inside. Block the unit
+     * for the VOP čl. X vacate period so it cannot be booked by someone else
+     * (2026-12-04: unit 4 Místek went straight to "available" after a
+     * payment-failure termination). Admins can delete the block early from
+     * the unavailability list once the unit is confirmed empty.
+     */
+    private function holdStorageForVacating(Contract $contract, \DateTimeImmutable $now): void
+    {
+        $storage = $contract->storage;
+        $start = $now->setTime(0, 0);
+        $end = $start->modify(sprintf('+%d days', self::VACATE_PERIOD_DAYS));
+
+        // Never override a booking that already exists for that window: the
+        // block would silently double-book the unit for its new tenant.
+        if ([] !== $this->contractRepository->findOverlappingByStorage($storage, $start, $end, $contract)
+            || [] !== $this->orderRepository->findOverlappingByStorage($storage, $start, $end, $contract->order)) {
+            $this->auditLogger->log(
+                entityType: 'storage',
+                entityId: $storage->id->toRfc4122(),
+                eventType: 'vacate_hold_skipped',
+                payload: ['contract_id' => $contract->id->toRfc4122(), 'reason' => 'storage already booked in the vacate period'],
+                orderId: $contract->order->id,
+                userIdContext: $contract->user->id,
+            );
+
+            return;
+        }
+
+        $this->unavailabilityRepository->save(new StorageUnavailability(
+            id: $this->identityProvider->next(),
+            storage: $storage,
+            startDate: $start,
+            endDate: $end,
+            reason: sprintf(
+                'Lhůta k vyklizení po ukončení smlouvy (čl. X VOP) – %s. Po vyklizení blokaci smažte.',
+                $contract->user->fullName,
+            ),
+            createdBy: null,
+            createdAt: $now,
+        ));
+
+        $storage->markUnavailable($now);
+
+        $this->auditLogger->log(
+            entityType: 'storage',
+            entityId: $storage->id->toRfc4122(),
+            eventType: 'vacate_hold_created',
+            payload: [
+                'contract_id' => $contract->id->toRfc4122(),
+                'until' => $end->format('Y-m-d'),
+            ],
+            orderId: $contract->order->id,
+            userIdContext: $contract->user->id,
+        );
     }
 
     /**

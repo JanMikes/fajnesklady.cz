@@ -8,7 +8,9 @@ use App\Enum\BillingMode;
 use App\Enum\UserRole;
 use App\Repository\ContractRepository;
 use App\Repository\UserRepository;
+use App\Service\ContractService;
 use App\Service\OrderStatusUrlGenerator;
+use App\Service\Payment\QrPaymentGenerator;
 use Psr\Log\LoggerInterface;
 use Symfony\Bridge\Twig\Mime\TemplatedEmail;
 use Symfony\Component\Mailer\MailerInterface;
@@ -23,6 +25,7 @@ final readonly class SendPaymentDefaultEmailHandler
         private UserRepository $userRepository,
         private MailerInterface $mailer,
         private OrderStatusUrlGenerator $statusUrlGenerator,
+        private QrPaymentGenerator $qrPaymentGenerator,
         private LoggerInterface $logger,
     ) {
     }
@@ -36,6 +39,8 @@ final readonly class SendPaymentDefaultEmailHandler
         $place = $storage->getPlace();
         $debtCzk = $event->outstandingDebtAmount / 100;
         $isCardPayment = BillingMode::AUTO_RECURRING === $contract->billingMode;
+        // ContractService::terminateContract assigns a VS whenever a debt is recorded.
+        $variableSymbol = $contract->order->variableSymbol;
 
         // Email to tenant
         $tenantEmail = (new TemplatedEmail())
@@ -51,6 +56,15 @@ final readonly class SendPaymentDefaultEmailHandler
                 'outstandingDebt' => $debtCzk,
                 'hasDebt' => $event->outstandingDebtAmount > 0,
                 'isCardPayment' => $isCardPayment,
+                // Exact amount (2 decimals) so the text and the QR always agree.
+                'debtAmountCzk' => number_format($event->outstandingDebtAmount / 100, 2, ',', ' '),
+                'bankAccount' => $this->qrPaymentGenerator->getBankAccountFormatted(),
+                'variableSymbol' => $variableSymbol,
+                'qrCodeDataUri' => null !== $variableSymbol && $event->outstandingDebtAmount > 0
+                    ? $this->qrPaymentGenerator->generateImageUrl($variableSymbol, $event->outstandingDebtAmount)
+                    : null,
+                'terminatedAt' => $contract->terminatedAt,
+                'vacateDays' => ContractService::VACATE_PERIOD_DAYS,
                 'statusUrl' => $this->statusUrlGenerator->generate($contract->order),
             ]);
 

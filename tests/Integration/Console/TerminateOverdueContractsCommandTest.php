@@ -9,12 +9,14 @@ use App\Entity\Order;
 use App\Entity\Place;
 use App\Entity\Storage;
 use App\Entity\StorageType;
+use App\Entity\StorageUnavailability;
 use App\Entity\User;
 use App\Enum\BillingMode;
 use App\Enum\PaymentFrequency;
 use App\Enum\StorageStatus;
 use App\Enum\TerminationReason;
 use App\Repository\PlatformSettingsRepository;
+use App\Repository\StorageUnavailabilityRepository;
 use App\Tests\Mock\MockGoPayClient;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
@@ -125,7 +127,16 @@ class TerminateOverdueContractsCommandTest extends KernelTestCase
         self::assertNotNull($reloaded->outstandingDebtAmount);
         self::assertGreaterThan(0, $reloaded->outstandingDebtAmount);
         self::assertNotNull($reloaded->terminatedAt);
-        self::assertSame(StorageStatus::AVAILABLE, $reloaded->storage->status);
+
+        // VOP čl. X: the unit is held for the 15-day vacate period, not released.
+        self::assertSame(StorageStatus::MANUALLY_UNAVAILABLE, $reloaded->storage->status);
+        $holds = $this->holdsFor($reloaded->storage);
+        self::assertCount(1, $holds);
+        $today = $this->clock->now()->setTime(0, 0);
+        self::assertSame($today->format('Y-m-d'), $holds[0]->startDate->format('Y-m-d'));
+        self::assertSame($today->modify('+15 days')->format('Y-m-d'), $holds[0]->endDate?->format('Y-m-d'));
+        self::assertNull($holds[0]->createdBy);
+        self::assertStringContainsString('čl. X VOP', $holds[0]->reason);
 
         // Customer email: VOP čl. XI citation, non-card wording, čl. X vacating notice.
         $tenantEmails = $this->emailsTo('sweep-manual@test.com', self::TENANT_SUBJECT);
@@ -136,6 +147,14 @@ class TerminateOverdueContractsCommandTest extends KernelTestCase
         $this->assertStringNotContainsString('stržení platby z Vaší karty', $tenantBody);
         $this->assertStringContainsString('Upozornění dle čl. X VOP', $tenantBody);
         $this->assertStringContainsString('vyklidit do 15 kalendářních dnů', $tenantBody);
+        $this->assertStringContainsString('nejpozději do '.$today->modify('+15 days')->format('d.m.Y'), $tenantBody);
+
+        // The debt e-mail carries the payment details itself (no "we will contact you").
+        $this->assertStringNotContainsString('Budeme Vás kontaktovat', $tenantBody);
+        $this->assertStringContainsString('Číslo účtu:', $tenantBody);
+        self::assertNotNull($reloaded->order->variableSymbol);
+        $this->assertStringContainsString((string) $reloaded->order->variableSymbol, $tenantBody);
+        $this->assertStringContainsString('QR kód pro platbu', $tenantBody);
 
         // Every admin gets the DLUH email with the payment-method row.
         $adminEmails = $this->emailsTo('admin@example.com', 'DLUH: Smlouva ukončena');
@@ -143,6 +162,39 @@ class TerminateOverdueContractsCommandTest extends KernelTestCase
         $adminBody = $this->renderHtmlBody($adminEmails[0]);
         $this->assertStringContainsString('Způsob platby', $adminBody);
         $this->assertStringContainsString('Bankovní převod / externí', $adminBody);
+    }
+
+    public function testVacateHoldIsSkippedWhenTheUnitIsAlreadyBookedForThatWindow(): void
+    {
+        $contract = $this->createOverdueContract('sweep-booked', dueDaysAgo: 8);
+        $contract->applyBillingMode(BillingMode::MANUAL_RECURRING);
+
+        $now = $this->clock->now();
+        $nextTenant = new User(Uuid::v7(), 'sweep-booked-next@test.com', 'password', 'Next', 'Tenant', $now);
+        $nextTenant->popEvents();
+        $this->entityManager->persist($nextTenant);
+        $nextOrder = new Order(
+            id: Uuid::v7(),
+            user: $nextTenant,
+            storage: $contract->storage,
+            paymentFrequency: PaymentFrequency::MONTHLY,
+            startDate: $now->modify('+5 days'),
+            endDate: $now->modify('+65 days'),
+            firstPaymentPrice: 35000,
+            expiresAt: $now->modify('+7 days'),
+            createdAt: $now,
+        );
+        $nextOrder->popEvents();
+        $this->entityManager->persist($nextOrder);
+        $this->entityManager->flush();
+
+        $this->runSweep();
+
+        $this->entityManager->clear();
+        $reloaded = $this->entityManager->find(Contract::class, $contract->id);
+        self::assertNotNull($reloaded);
+        self::assertTrue($reloaded->isTerminated());
+        self::assertSame([], $this->holdsFor($reloaded->storage), 'A hold must never double-book a unit somebody already ordered.');
     }
 
     public function testContractFiveDaysOverdueIsUntouched(): void
@@ -337,6 +389,17 @@ class TerminateOverdueContractsCommandTest extends KernelTestCase
         self::assertNotNull($reloadedFifteen);
         self::assertFalse($reloadedEight->isTerminated());
         self::assertTrue($reloadedFifteen->isTerminated());
+    }
+
+    /**
+     * @return list<StorageUnavailability>
+     */
+    private function holdsFor(Storage $storage): array
+    {
+        /** @var StorageUnavailabilityRepository $repository */
+        $repository = static::getContainer()->get(StorageUnavailabilityRepository::class);
+
+        return array_values($repository->findByStorage($storage));
     }
 
     private function runSweep(): CommandTester

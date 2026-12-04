@@ -357,7 +357,7 @@
                         <dt class="text-sm font-medium text-gray-500">{{ order.isAwaitingPaymentChoice() ? 'Cena' : (order.isRecurring ? (order.isYearlyFrequency ? 'Roční platba' : 'Měsíční platba') : (order.isPaidInUpfrontTranches ? 'První platba' : 'Celková cena')) }}</dt>
                         <dd class="mt-1 text-sm font-semibold {{ order.isAwaitingPaymentChoice() ? 'text-amber-700' : 'text-gray-900' }}">{% if order.isAwaitingPaymentChoice() %}Zákazník zvolí{% else %}{{ (order.firstPaymentPrice / 100)|number_format(2, ',', ' ') }} Kč{% if order.isRecurring %} / {{ order.isYearlyFrequency ? 'rok' : 'měsíc' }}{% endif %}{% endif %}</dd>
                     </div>
-                    {% include '_price_aggregate.html.twig' with { order: order, paymentSchedule: paymentSchedule, totalPaid: totalPaid, bankTransferReceivedTotal: bankTransferReceivedTotal, contract: contract } only %}
+                    {% include '_price_aggregate.html.twig' with { order: order, paymentSchedule: paymentSchedule, totalPaid: totalPaid, bankTransferReceivedTotal: bankTransferReceivedTotal, contract: contract, paymentOverview: paymentOverview } only %}
                     <div>
                         <dt class="text-sm font-medium text-gray-500">Vytvořeno</dt>
                         <dd class="mt-1 text-sm text-gray-900">{{ order.createdAt|date('d.m.Y H:i') }}</dd>
