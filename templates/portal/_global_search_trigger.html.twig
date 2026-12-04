@@ -1,0 +1,28 @@
+{# Opens the portal search palette (templates/portal/_global_search.html.twig).
+   Inputs: variant      'sidebar' (dark sidebar field) | 'icon' (mobile header icon)
+           close_drawer bool — also close the Alpine mobile drawer it sits in #}
+{%- if variant|default('sidebar') == 'icon' -%}
+    <button type="button"
+            onclick="window.dispatchEvent(new CustomEvent('fs:global-search'))"
+            class="h-10 w-10 -mr-1 flex items-center justify-center rounded-full text-gray-500 hover:text-gray-700 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            aria-haspopup="dialog">
+        <span class="sr-only">Hledat</span>
+        <svg class="h-6 w-6" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15z" />
+        </svg>
+    </button>
+{%- else -%}
+    <div class="px-3 pt-3">
+        <button type="button"
+                {% if close_drawer|default(false) %}@click="sidebarOpen = false"{% endif %}
+                onclick="window.dispatchEvent(new CustomEvent('fs:global-search'))"
+                class="group w-full flex items-center gap-2 px-3 py-2 rounded-md bg-gray-700/60 hover:bg-gray-700 text-sm text-gray-400 hover:text-gray-200 ring-1 ring-inset ring-gray-600/60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                aria-haspopup="dialog">
+            <svg class="h-4 w-4 flex-shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15z" />
+            </svg>
+            <span class="flex-1 text-left truncate">Hledat…</span>
+            <kbd class="hidden lg:inline-flex items-center rounded border border-gray-600 px-1.5 font-sans text-[0.7rem] leading-5 text-gray-400" data-global-search-shortcut aria-hidden="true">Ctrl K</kbd>
+        </button>
+    </div>
+{%- endif -%}

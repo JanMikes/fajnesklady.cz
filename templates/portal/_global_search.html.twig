@@ -1,0 +1,87 @@
+{# Portal search palette (⌘K / Ctrl+K) — admins and landlords only.
+   One instance per page, rendered by portal/layout.html.twig; the triggers
+   (_global_search_trigger.html.twig) open it via the `fs:global-search`
+   window event. Results come from GlobalSearchController (JSON) and are
+   rendered by assets/controllers/global_search_controller.js with
+   textContent only. Recent searches live in localStorage, keyed per user. #}
+{%- set pages = [
+    {label: 'Přehled', url: path('portal_dashboard'), keywords: 'dashboard prehled domu statistiky'},
+    {label: 'Místa', url: path('portal_places_list'), keywords: 'pobocky mista sklady'},
+    {label: 'Kalendář', url: path('portal_calendar'), keywords: 'kalendar obsazenost'},
+    {label: 'Objednávky (správa)', url: path('portal_landlord_orders'), keywords: 'objednavky smlouvy najmy'},
+    {label: 'Blokování', url: path('portal_unavailabilities_list'), keywords: 'blokovani nedostupnost'},
+    {label: 'Samofakturace', url: path('portal_landlord_self_billing_list'), keywords: 'samofakturace faktury provize vyuctovani'},
+] -%}
+{%- if is_granted('ROLE_ADMIN') -%}
+    {%- set pages = pages|merge([
+        {label: 'Uživatelé', url: path('portal_users_list'), keywords: 'uzivatele zakaznici klienti'},
+        {label: 'Všechna místa', url: path('admin_places_list'), keywords: 'vsechna mista pobocky'},
+        {label: 'Všechny objednávky', url: path('admin_orders_list'), keywords: 'vsechny objednavky'},
+        {label: 'Onboarding', url: path('admin_onboarding'), keywords: 'onboarding novy zakaznik smlouva'},
+        {label: 'Historie změn', url: path('admin_audit_log'), keywords: 'historie zmen audit log'},
+        {label: 'Po splatnosti', url: path('admin_overdue'), keywords: 'po splatnosti dluh dluznici neplatici'},
+        {label: 'Operace', url: path('admin_operations'), keywords: 'operace predavaci protokoly ukoly'},
+        {label: 'Pokuty', url: path('admin_fine_list'), keywords: 'pokuty'},
+        {label: 'Odeslané e-maily', url: path('admin_email_log'), keywords: 'odeslane emaily e-maily posta'},
+        {label: 'Bankovní platby', url: path('admin_bank_payments'), keywords: 'bankovni platby fio prevody parovani'},
+        {label: 'Žádosti o přístup', url: path('portal_admin_place_access_requests'), keywords: 'zadosti o pristup'},
+        {label: 'Nastavení platformy', url: path('admin_settings'), keywords: 'nastaveni platformy'},
+    ]) -%}
+{%- endif -%}
+{%- set pages = pages|merge([
+    {label: 'Můj profil', url: path('portal_profile'), keywords: 'profil nastaveni ucet heslo'},
+]) -%}
+
+<div data-controller="global-search"
+     data-global-search-url-value="{{ path('portal_global_search') }}"
+     data-global-search-storage-key-value="fs:global-search:{{ app.user.id }}"
+     data-global-search-pages-value="{{ pages|json_encode }}"
+     data-action="fs:global-search@window->global-search#open keydown@window->global-search#shortcut">
+    <dialog class="global-search-dialog"
+            aria-label="Hledání v portálu"
+            data-global-search-target="dialog"
+            data-action="click->global-search#backdropClick close->global-search#onClose">
+        <div class="flex flex-col h-full sm:max-h-[min(36rem,75vh)]">
+            {# Search field #}
+            <div class="flex items-center gap-3 px-4 border-b border-gray-200 flex-shrink-0">
+                <svg class="h-5 w-5 text-gray-400 flex-shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15z" />
+                </svg>
+                <input type="text"
+                       class="flex-1 min-w-0 h-14 bg-transparent border-0 p-0 text-base text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-0"
+                       placeholder="{{ is_granted('ROLE_ADMIN') ? 'Č. objednávky, VS, jméno, jednotka, ID nebo odkaz…' : 'Č. objednávky, VS, nájemce, jednotka…' }}"
+                       autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"
+                       role="combobox" aria-expanded="false" aria-controls="global-search-results" aria-autocomplete="list"
+                       data-global-search-target="input"
+                       data-action="input->global-search#onInput keydown->global-search#onKeydown">
+                <svg class="hidden h-5 w-5 text-gray-400 animate-spin flex-shrink-0" data-global-search-target="spinner" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+                </svg>
+                <button type="button" class="hidden p-1 -m-1 rounded text-gray-400 hover:text-gray-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        data-global-search-target="clear" data-action="global-search#clear">
+                    <span class="sr-only">Vymazat</span>
+                    <svg class="h-5 w-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.28 7.22a.75.75 0 00-1.06 1.06L8.94 10l-1.72 1.72a.75.75 0 101.06 1.06L10 11.06l1.72 1.72a.75.75 0 101.06-1.06L11.06 10l1.72-1.72a.75.75 0 00-1.06-1.06L10 8.94 8.28 7.22z" clip-rule="evenodd" />
+                    </svg>
+                </button>
+                <button type="button" class="sm:hidden text-sm font-medium text-accent py-2 -mr-1" data-action="global-search#close">Zavřít</button>
+                <kbd class="hidden sm:inline-flex items-center rounded border border-gray-200 bg-gray-50 px-1.5 font-sans text-xs leading-5 text-gray-500" aria-hidden="true">Esc</kbd>
+            </div>
+
+            {# Results / recents / states — filled by the controller #}
+            <div class="flex-1 overflow-y-auto overscroll-contain" data-global-search-target="body">
+                <div id="global-search-results" role="listbox" aria-label="Výsledky hledání" data-global-search-target="results"></div>
+            </div>
+            <p class="sr-only" role="status" aria-live="polite" data-global-search-target="status"></p>
+
+            {# Keyboard legend — desktop only #}
+            <div class="hidden sm:flex items-center gap-4 px-4 py-2.5 border-t border-gray-100 bg-gray-50 text-xs text-gray-500 flex-shrink-0">
+                <span class="inline-flex items-center gap-1"><kbd class="global-search-kbd">↑</kbd><kbd class="global-search-kbd">↓</kbd> pohyb</span>
+                <span class="inline-flex items-center gap-1"><kbd class="global-search-kbd">↵</kbd> otevřít</span>
+                <span class="inline-flex items-center gap-1"><kbd class="global-search-kbd" data-global-search-shortcut-mod>Ctrl</kbd><kbd class="global-search-kbd">↵</kbd> v nové záložce</span>
+                <span class="ml-auto inline-flex items-center gap-1"><kbd class="global-search-kbd" data-global-search-shortcut>Ctrl K</kbd> otevřít hledání</span>
+            </div>
+        </div>
+    </dialog>
+</div>

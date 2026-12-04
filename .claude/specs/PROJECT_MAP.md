@@ -78,6 +78,7 @@ Stack: PHP 8.5 (Docker image `ghcr.io/thedevs-cz/php:8.5-fajnesklady`) · Symfon
 
 ### Portal — Landlord (ROLE_LANDLORD)
 - `/portal/dashboard` → `DashboardController`
+- `/portal/hledat` → `GlobalSearchController` — JSON backend of the ⌘K search palette (sidebar top / mobile header). Admin unscoped; landlord scoped to `storage.owner_id` (orders, customers, units) + owned/PlaceAccess places. SQL in `GlobalSearchRepository`, diacritics folded via `App\Value\SearchTerm` (no `unaccent`). UI: `templates/portal/_global_search.html.twig` + `global_search_controller.js`; recents in localStorage per user id
 - `/portal/calendar` → `CalendarController`
 - `/portal/places` → `PlaceListController`
 - `/portal/places/create` → `PlaceCreateController`

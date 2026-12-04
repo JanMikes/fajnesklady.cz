@@ -65,6 +65,34 @@ class StorageRepository
     }
 
     /**
+     * @param list<Uuid> $ids
+     *
+     * @return array<string, Storage> keyed by id (RFC 4122)
+     */
+    public function findByIds(array $ids): array
+    {
+        if ([] === $ids) {
+            return [];
+        }
+
+        /** @var Storage[] $storages */
+        $storages = $this->entityManager->createQueryBuilder()
+            ->select('s')
+            ->from(Storage::class, 's')
+            ->where('s.id IN (:ids)')
+            ->setParameter('ids', array_map(static fn (Uuid $id): string => $id->toRfc4122(), $ids))
+            ->getQuery()
+            ->getResult();
+
+        $byId = [];
+        foreach ($storages as $storage) {
+            $byId[$storage->id->toRfc4122()] = $storage;
+        }
+
+        return $byId;
+    }
+
+    /**
      * @return Storage[]
      */
     public function findByStorageType(StorageType $storageType): array

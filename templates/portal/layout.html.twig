@@ -25,6 +25,10 @@
             </a>
             {% endif %}
 
+            {% if is_granted('ROLE_LANDLORD') %}
+                {% include 'portal/_global_search_trigger.html.twig' with {variant: 'sidebar'} only %}
+            {% endif %}
+
             {# Navigation - scrolls only when content overflows #}
             <div class="flex-1 min-h-0 overflow-y-auto">
                 <nav class="flex-1 px-2 py-4 space-y-1">
@@ -264,6 +268,10 @@
             </a>
             {% endif %}
 
+            {% if is_granted('ROLE_LANDLORD') %}
+                {% include 'portal/_global_search_trigger.html.twig' with {variant: 'sidebar', close_drawer: true} only %}
+            {% endif %}
+
             <div class="flex-1 h-0 overflow-y-auto">
                 <nav class="px-2 py-4 space-y-1">
                     <div class="px-3 py-2">
@@ -464,8 +472,13 @@
                     </svg>
                 </button>
 
-                <div class="h-8 w-8 rounded-full bg-primary text-white flex items-center justify-center text-sm font-medium">
-                    {{ app.user.fullName|first|upper }}
+                <div class="flex items-center gap-2">
+                    {% if is_granted('ROLE_LANDLORD') %}
+                        {% include 'portal/_global_search_trigger.html.twig' with {variant: 'icon'} only %}
+                    {% endif %}
+                    <div class="h-8 w-8 rounded-full bg-primary text-white flex items-center justify-center text-sm font-medium">
+                        {{ app.user.fullName|first|upper }}
+                    </div>
                 </div>
             </div>
         </div>
@@ -488,6 +501,10 @@
         </main>
     </div>
 </div>
+
+{% if is_granted('ROLE_LANDLORD') %}
+    {% include 'portal/_global_search.html.twig' %}
+{% endif %}
 
 <style>
     [x-cloak] { display: none !important; }

@@ -280,6 +280,60 @@ label:has(~ input[required], ~ select[required], ~ textarea[required])::after {
     @apply hidden;
 }
 
+/* Portal search palette (templates/portal/_global_search.html.twig).
+   Native <dialog>: full-screen sheet on phones, centered palette from sm up.
+   100dvh keeps the input visible above the mobile keyboard / browser chrome. */
+.global-search-dialog {
+    @apply m-0 p-0 border-0 bg-white text-gray-900 shadow-2xl;
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+}
+
+@media (min-width: 640px) {
+    .global-search-dialog {
+        @apply mx-auto mt-[10vh] rounded-xl ring-1 ring-black/5;
+        width: calc(100vw - 2rem);
+        max-width: 42rem;
+        height: auto;
+        max-height: min(36rem, 75vh);
+    }
+}
+
+.global-search-dialog::backdrop {
+    @apply bg-gray-900/50 backdrop-blur-[2px];
+}
+
+.global-search-dialog[open] {
+    animation: global-search-in 120ms ease-out;
+}
+
+@keyframes global-search-in {
+    from { opacity: 0; transform: translateY(-4px) scale(0.99); }
+    to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .global-search-dialog[open] { animation: none; }
+}
+
+.global-search-kbd {
+    @apply inline-flex items-center rounded border border-gray-200 bg-white px-1.5 font-sans text-[0.7rem] leading-5 text-gray-500;
+}
+
+.global-search-option {
+    @apply flex items-center gap-3 mx-2 px-3 py-2.5 rounded-lg text-left no-underline cursor-pointer outline-none;
+}
+
+.global-search-option[aria-selected="true"] {
+    @apply bg-gray-100;
+}
+
+.global-search-option mark {
+    @apply bg-amber-100 text-inherit rounded-sm px-px;
+}
+
 /* Alert component */
 .alert {
     @apply rounded-md p-4 mb-4;
