@@ -56,6 +56,42 @@ final readonly class AllocationPlan
         return true;
     }
 
+    /**
+     * Whether this transfer, auto-matched, deserves the "Neshoda částky" flag
+     * (admin badge + admin and customer e-mails) — and what to report as the
+     * expected amount. Null when the money squares with what it reached.
+     *
+     *  - Shortfall: an obligation the money REACHED but could not finish (a
+     *    partly paid debt / first payment, or a cycle whose all-or-nothing rule
+     *    parked the money as credit). Expected = that obligation.
+     *  - Overpayment: money nothing could take (no contract yet to hold credit),
+     *    which used to be paired as a clean match and forgotten. Expected =
+     *    what the transfer did settle.
+     *
+     * A later obligation the money never reached is NOT a shortfall: money goes
+     * to the debt first, and a customer who paid exactly the debt they were
+     * asked for did nothing wrong (2026-12-07, orders 01a25004 + 01a23847 were
+     * told their exact debt payment "did not match" the monthly rent).
+     */
+    public function mismatchExpectedAmount(): ?int
+    {
+        $funds = $this->available;
+
+        foreach ($this->obligationSteps() as $step) {
+            if (!$step->fullySettled && $funds > 0) {
+                return $step->expected;
+            }
+
+            $funds -= $step->allocated;
+        }
+
+        if ($this->unallocated > 0) {
+            return $this->totalAllocated();
+        }
+
+        return null;
+    }
+
     public function step(AllocationStepType $type): ?AllocationStep
     {
         foreach ($this->steps as $step) {

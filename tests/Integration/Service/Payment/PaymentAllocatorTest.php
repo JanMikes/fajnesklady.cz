@@ -210,6 +210,39 @@ final class PaymentAllocatorTest extends KernelTestCase
         self::assertSame(0, $plan->creditAdded());
     }
 
+    /**
+     * 2026-12-07 (orders 01a25004, 01a23847): an admin onboarding prepaid
+     * through a date never collects a first payment — DebtPaymentService
+     * completes it for 0 once the debt is paid. Planning the monthly rent as
+     * a FIRST_PAYMENT step turned an exact debt transfer into a false
+     * "Neshoda částky" (expected 1 500 Kč, received 250 Kč).
+     */
+    public function testExternallyPrepaidOrderOwesNoFirstPayment(): void
+    {
+        $order = $this->payableOrder();
+        $order->setOnboardingBillingTerms(150_000, $this->clock->now()->setTime(0, 0));
+        $order->setOnboardingDebt(25_000);
+
+        $plan = $this->allocator->plan($order, null, 25_000, $this->clock->now());
+
+        self::assertNull($plan->step(AllocationStepType::FIRST_PAYMENT), 'A prepaid order has no first payment to collect.');
+        self::assertTrue($plan->step(AllocationStepType::ONBOARDING_DEBT)?->fullySettled);
+        self::assertTrue($plan->settlesEverything());
+        self::assertNull($plan->mismatchExpectedAmount());
+    }
+
+    public function testFreeOrderOwesNoFirstPayment(): void
+    {
+        $order = $this->payableOrder();
+        $order->setOnboardingBillingTerms(0, null);
+        $order->setOnboardingDebt(25_000);
+
+        $plan = $this->allocator->plan($order, null, 25_000, $this->clock->now());
+
+        self::assertNull($plan->step(AllocationStepType::FIRST_PAYMENT));
+        self::assertNull($plan->mismatchExpectedAmount());
+    }
+
     public function testPartialFirstPaymentAccumulatesAcrossTransfers(): void
     {
         $order = $this->payableOrder();

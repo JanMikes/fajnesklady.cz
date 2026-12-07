@@ -17,8 +17,6 @@ use App\Repository\InvoiceRepository;
 use App\Repository\OrderRepository;
 use App\Service\AuditLogger;
 use App\Service\Identity\ProvideIdentity;
-use App\Service\Payment\AllocationPlan;
-use App\Service\Payment\AllocationStep;
 use App\Service\Payment\PaymentAllocator;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -343,31 +341,34 @@ final readonly class ProcessIncomingBankTransactionHandler
         }
 
         // We know whose money this is, so the row is paired either way. Status
-        // records whether this transfer alone finished what it was applied to:
-        // a shortfall stays `amount_mismatch` so it keeps its admin badge.
-        $unsettled = $this->firstUnsettledStep($plan);
+        // records whether the transfer squares with what it reached: a shortfall,
+        // or a surplus with nowhere to go, stays `amount_mismatch` so it keeps
+        // its admin badge — see AllocationPlan::mismatchExpectedAmount(). Money
+        // that exactly paid the debt is NOT a mismatch just because the next
+        // obligation in the waterfall got nothing.
+        $expected = $plan->mismatchExpectedAmount();
 
-        if (null === $unsettled) {
+        if (null === $expected) {
             if (null !== $contract) {
                 $bankTx->pairToContract($contract, $matchMethod, null, $now);
             } else {
                 $bankTx->pairToOrder($order, $matchMethod, null, $now);
             }
         } elseif (null !== $contract) {
-            $bankTx->markAmountMismatchContract($contract, $matchMethod, $unsettled->expected, $now);
+            $bankTx->markAmountMismatchContract($contract, $matchMethod, $expected, $now);
         } else {
-            $bankTx->markAmountMismatch($order, $matchMethod, $unsettled->expected, $now);
+            $bankTx->markAmountMismatch($order, $matchMethod, $expected, $now);
         }
 
         $this->paymentAllocator->apply($plan, $bankTx, $order, $contract, $now);
 
-        if (null !== $unsettled) {
+        if (null !== $expected) {
             $this->eventBus->dispatch(null !== $contract
                 ? BankTransferAmountMismatch::forContract(
                     bankTransactionId: $bankTx->id,
                     contractId: $contract->id,
                     orderId: $order->id,
-                    expectedAmount: $unsettled->expected,
+                    expectedAmount: $expected,
                     receivedAmount: $bankTx->amount,
                     variableSymbol: $bankTx->variableSymbol,
                     occurredOn: $now,
@@ -375,26 +376,11 @@ final readonly class ProcessIncomingBankTransactionHandler
                 : BankTransferAmountMismatch::forOrder(
                     bankTransactionId: $bankTx->id,
                     orderId: $order->id,
-                    expectedAmount: $unsettled->expected,
+                    expectedAmount: $expected,
                     receivedAmount: $bankTx->amount,
                     variableSymbol: $bankTx->variableSymbol,
                     occurredOn: $now,
                 ));
         }
-    }
-
-    /**
-     * The first obligation the plan could not fully cover — what the admin badge
-     * and the mismatch e-mail should talk about.
-     */
-    private function firstUnsettledStep(AllocationPlan $plan): ?AllocationStep
-    {
-        foreach ($plan->obligationSteps() as $step) {
-            if (!$step->fullySettled) {
-                return $step;
-            }
-        }
-
-        return null;
     }
 }

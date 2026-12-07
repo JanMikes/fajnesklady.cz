@@ -51,8 +51,17 @@ final readonly class SendManualBillingPaymentRequestedEmailHandler
         // Stages fire on place-configurable offsets, and a late-onboarded
         // contract catches up off its nominal day — compute the actual
         // day distance to the due date instead of hardcoding -7/-2/0.
+        //
+        // A payment extension in effect (spec 086, or the grace granted when a
+        // rental activates with its period already past due) IS the deadline
+        // the customer is held to — never tell them a passed date.
+        $dueDate = $request->periodStart->setTime(0, 0, 0);
+        $graceUntil = $contract->paymentGraceUntil?->setTime(0, 0, 0);
+        if (null !== $graceUntil && $graceUntil > $dueDate) {
+            $dueDate = $graceUntil;
+        }
         $daysUntilDue = (int) $event->occurredOn->setTime(0, 0, 0)
-            ->diff($request->periodStart->setTime(0, 0, 0))
+            ->diff($dueDate)
             ->format('%r%a');
         $dueWhen = match (true) {
             $daysUntilDue > 0 => sprintf('za %s', CzechDayCount::days($daysUntilDue)),
@@ -120,6 +129,7 @@ final readonly class SendManualBillingPaymentRequestedEmailHandler
                 'storageNumber' => $storage->number,
                 'amountInCzk' => number_format($amountToRequest / 100, 2, ',', ' '),
                 'periodStart' => $request->periodStart,
+                'dueDate' => $dueDate,
                 'rentalPeriodStart' => $request->rentalPeriodStart(),
                 'periodEnd' => $request->periodEnd,
                 'daysUntilDue' => $daysUntilDue,

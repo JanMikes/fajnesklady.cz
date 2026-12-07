@@ -494,6 +494,19 @@ class Order implements EntityWithEvents
         return $this->paidThroughDate?->modify('+1 day');
     }
 
+    /**
+     * Admin onboarding that is free (individual price 0) or prepaid off-system
+     * through a date: the order never collects a first payment — once any
+     * onboarding debt is settled it completes for 0
+     * ({@see \App\Service\Onboarding\DebtPaymentService}), and the rent after
+     * the prepaid date is billed on the contract's manual track. Incoming money
+     * must therefore never be planned against a "first payment" for it.
+     */
+    public function isFreeOrExternallyPrepaid(): bool
+    {
+        return 0 === $this->individualMonthlyAmount || null !== $this->paidThroughDate;
+    }
+
     public function prepaidCoversWholeTerm(): bool
     {
         // paidThroughDate is the admin's inclusive last paid day; the term is

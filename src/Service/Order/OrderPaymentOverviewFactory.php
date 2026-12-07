@@ -534,9 +534,18 @@ final readonly class OrderPaymentOverviewFactory
                 } elseif ($isDue) {
                     $note = $isAutoRecurring ? 'Strhnutí z karty splatné' : 'Výzva k platbě zatím neodeslána';
                 } elseif ($isFirstProjected) {
+                    // The request goes out on the initial offset day — or, when
+                    // that day already passed without one (the cycle entered the
+                    // window late), at the next daily run. Never print a past
+                    // date as a future send date (2026-12-07: "se odešle 01.12."
+                    // on a contract created on 07.12).
+                    $sendOn = $dueDate->modify(sprintf('%d days', $schedule->offsetInitial));
+                    if ($sendOn <= $today) {
+                        $sendOn = $today->modify('+1 day');
+                    }
                     $note = $isAutoRecurring
                         ? 'Strhne se automaticky z karty.'
-                        : sprintf('Výzva k platbě se odešle %s.', $dueDate->modify(sprintf('%d days', $schedule->offsetInitial))->format('d.m.Y'));
+                        : sprintf('Výzva k platbě se odešle %s.', $sendOn->format('d.m.Y'));
                 }
 
                 $rows[] = new PaymentOverviewRow(

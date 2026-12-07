@@ -114,6 +114,23 @@ class ManualPaymentRequest
         return array_key_exists($stage, $this->sentStages);
     }
 
+    /**
+     * Whether any stage of this request already went out on $now's calendar
+     * day (in $now's timezone).
+     */
+    public function hasAnyStageSentOn(\DateTimeImmutable $now): bool
+    {
+        $day = $now->format('Y-m-d');
+
+        foreach ($this->sentStages as $sentAt) {
+            if ((new \DateTimeImmutable($sentAt))->setTimezone($now->getTimezone())->format('Y-m-d') === $day) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function markPaid(\DateTimeImmutable $now): void
     {
         $this->status = self::STATUS_PAID;

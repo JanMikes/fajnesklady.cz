@@ -18,6 +18,7 @@ use App\Repository\ManualPaymentRequestRepository;
 use App\Repository\OrderRepository;
 use App\Repository\PaymentRefundRepository;
 use App\Repository\PaymentRepository;
+use App\Service\Billing\UnrequestedOpenCycle;
 use App\Service\ContractService;
 use App\Service\Order\AdminOrderStageFactory;
 use App\Service\Order\OrderPaymentOverviewFactory;
@@ -60,6 +61,7 @@ final class AdminOrderDetailController extends AbstractController
         private readonly PaymentRefundRepository $paymentRefundRepository,
         private readonly RefundablePaymentResolver $refundablePaymentResolver,
         private readonly RentalRenewalResolver $renewalResolver,
+        private readonly UnrequestedOpenCycle $unrequestedOpenCycle,
     ) {
     }
 
@@ -123,7 +125,8 @@ final class AdminOrderDetailController extends AbstractController
         if (null !== $contract && $contract->usesManualBillingTrack()) {
             $pendingManualPayment = $this->manualPaymentRequestRepository->findPendingForCurrentCycle($contract, $now);
             $hasResendableManualPayment = !$contract->isTerminated()
-                && null !== $this->manualPaymentRequestRepository->findOldestPending($contract);
+                && (null !== $this->manualPaymentRequestRepository->findOldestPending($contract)
+                    || $this->unrequestedOpenCycle->exists($contract, $now));
         }
 
         $mismatchTransactions = $this->bankTransactionRepository->findAmountMismatchByOrder($order);

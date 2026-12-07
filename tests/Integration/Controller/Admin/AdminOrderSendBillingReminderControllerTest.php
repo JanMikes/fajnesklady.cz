@@ -14,6 +14,8 @@ use App\Entity\StorageType;
 use App\Entity\User;
 use App\Enum\BillingMode;
 use App\Enum\PaymentFrequency;
+use App\Repository\ManualPaymentRequestRepository;
+use App\Service\Billing\ManualBillingReminderSchedule;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
@@ -111,6 +113,54 @@ class AdminOrderSendBillingReminderControllerTest extends WebTestCase
         $auditLog = $this->findManualEmailAuditRow($orderId);
         $this->assertInstanceOf(AuditLog::class, $auditLog);
         $this->assertSame('billing_reminder', $auditLog->payload['email_type']);
+    }
+
+    /**
+     * 2026-12-07: two rentals activated with their next period already inside
+     * the request window, and nothing had requested it. The button said
+     * "neexistuje žádná neuhrazená výzva" — the very situation it must fix.
+     * With no request yet for the open period, it creates and sends the
+     * INITIAL request.
+     */
+    public function testCreatesAndSendsTheRequestForAnOpenPeriodThatWasNeverRequested(): void
+    {
+        [$order, $contract] = $this->createManualBillingOrder(withPendingRequest: false);
+        $contract->scheduleNextBilling($this->clock->now()->modify('+1 day')->setTime(0, 0), null);
+        $this->entityManager->flush();
+        $orderId = $order->id->toRfc4122();
+        $contractId = $contract->id;
+
+        $this->client->loginUser($this->findUserByEmail('admin@example.com'), 'main');
+        $this->client->request('GET', '/portal/admin/orders/'.$orderId);
+        $this->assertSelectorTextContains('body', 'Odeslat výzvu k platbě');
+
+        $this->client->request('POST', $this->url($order));
+
+        $this->assertResponseRedirects('/portal/admin/orders/'.$orderId);
+        $this->assertInstanceOf(AuditLog::class, $this->findManualEmailAuditRow($orderId));
+
+        $contract = $this->entityManager->find(Contract::class, $contractId);
+        \assert($contract instanceof Contract);
+        $requests = static::getContainer()->get(ManualPaymentRequestRepository::class)->findAllByContract($contract);
+        $this->assertCount(1, $requests);
+        $this->assertTrue($requests[0]->hasStageSent(ManualBillingReminderSchedule::STAGE_INITIAL));
+    }
+
+    public function testNoButtonAndNoRequestBeforeTheRequestWindowOpens(): void
+    {
+        [$order, $contract] = $this->createManualBillingOrder(withPendingRequest: false);
+        $contract->scheduleNextBilling($this->clock->now()->modify('+20 days')->setTime(0, 0), null);
+        $this->entityManager->flush();
+        $orderId = $order->id->toRfc4122();
+
+        $this->client->loginUser($this->findUserByEmail('admin@example.com'), 'main');
+        $this->client->request('GET', '/portal/admin/orders/'.$orderId);
+        $this->assertSelectorTextNotContains('body', 'Odeslat výzvu k platbě');
+
+        $this->client->request('POST', $this->url($order));
+
+        $this->assertResponseRedirects('/portal/admin/orders/'.$orderId);
+        $this->assertNull($this->findManualEmailAuditRow($orderId));
     }
 
     private function url(Order $order): string

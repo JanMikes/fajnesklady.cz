@@ -341,6 +341,10 @@ final class SendManualBillingPaymentRequestsCommandTest extends KernelTestCase
         $order->setBillingMode(BillingMode::ONE_TIME);
         $order->markPaid($now);
         $contract = $this->orderService->completeOrder($order, $now);
+        // This is a pre-existing contract, not a rental activating now: drop
+        // the setup's domain events, or the buffered OrderCompleted replays
+        // inside the cron's first dispatch and runs the activation hook.
+        $order->popEvents();
 
         $this->entityManager->flush();
 
@@ -386,6 +390,10 @@ final class SendManualBillingPaymentRequestsCommandTest extends KernelTestCase
         $order->setBillingMode(BillingMode::MANUAL_RECURRING);
         $order->markPaid($now);
         $contract = $this->orderService->completeOrder($order, $now);
+        // This is a pre-existing contract, not a rental activating now: drop
+        // the setup's domain events, or the buffered OrderCompleted replays
+        // inside the cron's first dispatch and runs the activation hook.
+        $order->popEvents();
 
         $this->entityManager->flush();
 

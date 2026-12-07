@@ -359,6 +359,57 @@ class OrderPaymentOverviewFactoryTest extends TestCase
         $this->assertSame(48533, $overview->outstandingTotalInHaler);
     }
 
+    /**
+     * 2026-12-07: a contract created on 07.12 with its next period due 08.12
+     * showed "Výzva k platbě se odešle 01.12.2026." — the initial offset day
+     * (-7) had passed before the contract existed. The next send can only be
+     * the next daily run.
+     */
+    public function testProjectedSendDateIsNeverInThePast(): void
+    {
+        $order = $this->createOrder(startDate: '2025-06-11', endDate: '2025-12-31');
+        $order->setPaymentMethod(PaymentMethod::BANK_TRANSFER);
+        $order->setBillingMode(BillingMode::MANUAL_RECURRING);
+        $order->setOnboardingBillingTerms(288000, new \DateTimeImmutable('2025-06-15'));
+        $order->markPaid($this->now, 0);
+
+        $contract = $this->createContract($order);
+        $contract->applyBillingMode(BillingMode::MANUAL_RECURRING);
+        $contract->markExternallyPrepaid(new \DateTimeImmutable('2025-06-15'));
+
+        $overview = $this->createFactory()->build($order, $contract, [], [], $this->now);
+
+        $notes = array_values(array_filter(array_map(
+            static fn (PaymentOverviewRow $r): ?string => $r->note,
+            $overview->rows,
+        ), static fn (?string $note): bool => null !== $note && str_contains($note, 'Výzva k platbě se odešle')));
+
+        $this->assertSame(['Výzva k platbě se odešle 16.06.2025.'], $notes);
+    }
+
+    public function testProjectedSendDateIsTheInitialOffsetDayWhileStillAhead(): void
+    {
+        $order = $this->createOrder(startDate: '2025-06-11', endDate: '2025-12-31');
+        $order->setPaymentMethod(PaymentMethod::BANK_TRANSFER);
+        $order->setBillingMode(BillingMode::MANUAL_RECURRING);
+        $order->setOnboardingBillingTerms(288000, new \DateTimeImmutable('2025-07-10'));
+        $order->markPaid($this->now, 0);
+
+        $contract = $this->createContract($order);
+        $contract->applyBillingMode(BillingMode::MANUAL_RECURRING);
+        $contract->markExternallyPrepaid(new \DateTimeImmutable('2025-07-10'));
+
+        $overview = $this->createFactory()->build($order, $contract, [], [], $this->now);
+
+        $notes = array_values(array_filter(array_map(
+            static fn (PaymentOverviewRow $r): ?string => $r->note,
+            $overview->rows,
+        ), static fn (?string $note): bool => null !== $note && str_contains($note, 'Výzva k platbě se odešle')));
+
+        // Due 11.07, initial offset -7 → 04.07.
+        $this->assertSame(['Výzva k platbě se odešle 04.07.2025.'], $notes);
+    }
+
     private function createFactory(): OrderPaymentOverviewFactory
     {
         return new OrderPaymentOverviewFactory(

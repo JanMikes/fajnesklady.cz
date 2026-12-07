@@ -7,6 +7,6 @@
 {% endif %}
 {% set headerColor = '#f59e0b' %}
 {% set intro %}
-    <p>připomínáme, že platba za pronájem vašeho skladu je splatná <strong>{{ dueWhen }}</strong>, dne {{ periodStart|date('d.m.Y') }}. Pokud jste ji již uhradili, můžete tento e-mail ignorovat.</p>
+    <p>připomínáme, že platba za pronájem vašeho skladu je splatná <strong>{{ dueWhen }}</strong>, dne {{ dueDate|date('d.m.Y') }}. Pokud jste ji již uhradili, můžete tento e-mail ignorovat.</p>
 {% endset %}
 {{ include('email/_manual_billing_payment_body.html.twig') }}

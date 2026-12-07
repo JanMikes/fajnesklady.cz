@@ -191,6 +191,14 @@ final readonly class PaymentAllocator
         }
 
         if (null === $contract && $order->canBePaid() && $order->firstPaymentPrice > 0) {
+            // A free / externally prepaid onboarding never collects a first
+            // payment — it completes for 0 once its debt is paid. Planning the
+            // rent here flagged an exact debt transfer as a shortfall
+            // (2026-12-07, orders 01a25004 + 01a23847).
+            if ($order->isFreeOrExternallyPrepaid()) {
+                return null;
+            }
+
             if ($this->isFirstPaymentBlockedForCard($order, $contract)) {
                 return null;
             }

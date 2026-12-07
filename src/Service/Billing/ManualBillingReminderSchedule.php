@@ -105,6 +105,15 @@ final readonly class ManualBillingReminderSchedule
     }
 
     /**
+     * Whether the cycle due on $dueDate should already have been requested:
+     * today is on or after its INITIAL offset day.
+     */
+    public function isRequestWindowOpen(\DateTimeImmutable $now, \DateTimeImmutable $dueDate): bool
+    {
+        return $dueDate->setTime(0, 0, 0)->modify(sprintf('%d days', $this->offsetInitial)) <= $now->setTime(0, 0, 0);
+    }
+
+    /**
      * Inclusive bounds of the offset set — used by the cron's SQL pre-filter
      * to bound the nextBillingDate window for any contract before refining
      * the stage decision in PHP.

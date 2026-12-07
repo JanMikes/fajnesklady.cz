@@ -2,6 +2,6 @@
 {% set headline = 'Poslední upomínka — ' ~ overdueDays ~ ' po splatnosti' %}
 {% set headerColor = '#991b1b' %}
 {% set intro %}
-    <p>toto je <strong>poslední automatická upomínka</strong> — platba za pronájem vašeho skladu je {{ overdueDays }} po splatnosti (splatná byla {{ periodStart|date('d.m.Y') }}). Pokud ji neuhradíte obratem, situaci bude řešit správce skladu individuálně a hrozí ukončení smlouvy.</p>
+    <p>toto je <strong>poslední automatická upomínka</strong> — platba za pronájem vašeho skladu je {{ overdueDays }} po splatnosti (splatná byla {{ dueDate|date('d.m.Y') }}). Pokud ji neuhradíte obratem, situaci bude řešit správce skladu individuálně a hrozí ukončení smlouvy.</p>
 {% endset %}
 {{ include('email/_manual_billing_payment_body.html.twig') }}

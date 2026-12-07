@@ -37,10 +37,7 @@ final readonly class DebtPaymentService
             userIdContext: $order->user->id,
         );
 
-        $isFreeOrPrepaid = 0 === $order->individualMonthlyAmount
-            || null !== $order->paidThroughDate;
-
-        if ($isFreeOrPrepaid && $order->canBePaid()) {
+        if ($order->isFreeOrExternallyPrepaid() && $order->canBePaid()) {
             $this->orderService->confirmPayment($order, $now, 0);
             if ($order->hasAcceptedTerms()) {
                 $this->commandBus->dispatch(new CompleteOrderCommand($order));

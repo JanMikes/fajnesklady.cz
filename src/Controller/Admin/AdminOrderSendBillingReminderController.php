@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace App\Controller\Admin;
 
+use App\Command\DispatchManualBillingNotificationCommand;
 use App\Event\ManualBillingPaymentRequested;
 use App\Repository\ContractRepository;
 use App\Repository\ManualPaymentRequestRepository;
 use App\Repository\OrderRepository;
 use App\Service\AuditLogger;
+use App\Service\Billing\ManualBillingReminderSchedule;
+use App\Service\Billing\UnrequestedOpenCycle;
 use Psr\Clock\ClockInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -29,6 +32,8 @@ final class AdminOrderSendBillingReminderController extends AbstractController
         private readonly AuditLogger $auditLogger,
         #[Autowire(service: 'event.bus')]
         private readonly MessageBusInterface $eventBus,
+        private readonly MessageBusInterface $commandBus,
+        private readonly UnrequestedOpenCycle $unrequestedOpenCycle,
         private readonly ClockInterface $clock,
     ) {
     }
@@ -48,6 +53,32 @@ final class AdminOrderSendBillingReminderController extends AbstractController
         // Oldest unpaid request — also a past-due one, so a customer who lost
         // the e-mail can get it again with the current amount and QR.
         $pendingRequest = $this->manualPaymentRequestRepository->findOldestPending($contract);
+
+        // The current period should already have been requested but never was
+        // (e.g. the rental activated after its initial offset day): create the
+        // request and send it as the INITIAL stage, exactly as the cron would.
+        if (null === $pendingRequest && null !== $contract->nextBillingDate && $this->unrequestedOpenCycle->exists($contract, $now)) {
+            // Audit BEFORE dispatch — the command bus's transaction flushes it.
+            $this->auditLogger->log(
+                entityType: 'order',
+                entityId: $order->id->toRfc4122(),
+                eventType: 'admin_manual_email_sent',
+                payload: ['email_type' => 'billing_request_initial'],
+                orderId: $order->id,
+                userIdContext: $order->user->id,
+            );
+
+            $this->commandBus->dispatch(new DispatchManualBillingNotificationCommand(
+                contractId: $contract->id,
+                periodStart: $contract->nextBillingDate,
+                stage: ManualBillingReminderSchedule::STAGE_INITIAL,
+            ));
+
+            $this->addFlash('success', 'Výzva k platbě byla odeslána.');
+
+            return $this->redirectToRoute('admin_order_detail', ['id' => $id]);
+        }
+
         if (null === $pendingRequest) {
             $this->addFlash('error', 'Nelze odeslat — neexistuje žádná neuhrazená výzva k platbě.');
 

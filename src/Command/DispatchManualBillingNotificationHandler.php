@@ -96,6 +96,15 @@ final readonly class DispatchManualBillingNotificationHandler
             return;
         }
 
+        // At most one payment e-mail per cycle per day. The activation hook
+        // sends the INITIAL request at any hour; a cron run later the same
+        // day must not follow it with the next bracket's reminder. The
+        // skipped bracket is simply passed — tomorrow's run sends the stage
+        // current then.
+        if ($request->hasAnyStageSentOn($now)) {
+            return;
+        }
+
         // Belt-and-braces after the spec-076 data migration: every manual cycle
         // is paid by bank transfer, so the reminder e-mail must always be able
         // to render a variable symbol.

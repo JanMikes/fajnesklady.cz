@@ -51,7 +51,14 @@ final readonly class SendManualBillingPaymentOverdueEmailHandler
         // Overdue offsets are place-configurable and a late-onboarded
         // contract catches up off its nominal day — compute the actual
         // days-overdue count instead of hardcoding +3/+7.
-        $daysOverdue = max(1, (int) $request->periodStart->setTime(0, 0, 0)
+        // A payment extension (spec 086, or the activation grace) moved the
+        // deadline the customer was told — count from that one.
+        $dueDate = $request->periodStart->setTime(0, 0, 0);
+        $graceUntil = $contract->paymentGraceUntil?->setTime(0, 0, 0);
+        if (null !== $graceUntil && $graceUntil > $dueDate) {
+            $dueDate = $graceUntil;
+        }
+        $daysOverdue = max(1, (int) $dueDate
             ->diff($event->occurredOn->setTime(0, 0, 0))
             ->format('%r%a'));
         $overdueDays = CzechDayCount::days($daysOverdue);
@@ -104,6 +111,7 @@ final readonly class SendManualBillingPaymentOverdueEmailHandler
                 'storageNumber' => $storage->number,
                 'amountInCzk' => number_format($amountToRequest / 100, 2, ',', ' '),
                 'periodStart' => $request->periodStart,
+                'dueDate' => $dueDate,
                 'rentalPeriodStart' => $request->rentalPeriodStart(),
                 'periodEnd' => $request->periodEnd,
                 'overdueDays' => $overdueDays,
