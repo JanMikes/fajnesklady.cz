@@ -7,14 +7,17 @@ namespace App\Tests\Integration\Twig\Components;
 use App\Entity\Place;
 use App\Entity\Storage;
 use App\Entity\StorageType;
+use App\Repository\OrderRepository;
 use App\Repository\PlaceRepository;
 use App\Repository\PlatformSettingsRepository;
 use App\Repository\StorageRepository;
 use App\Repository\StorageTypeRepository;
+use App\Service\Order\RentalRenewalResolver;
 use App\Service\PriceCalculator;
 use App\Service\StorageAvailabilityChecker;
 use App\Twig\Components\AdminOnboardingForm;
 use Doctrine\ORM\EntityManagerInterface;
+use Psr\Clock\ClockInterface;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
@@ -99,6 +102,9 @@ final class AdminOnboardingFormTest extends KernelTestCase
             new NullLogger(),
             static::getContainer()->get(PlatformSettingsRepository::class),
             static::getContainer()->get(StorageAvailabilityChecker::class),
+            static::getContainer()->get(OrderRepository::class),
+            static::getContainer()->get(RentalRenewalResolver::class),
+            static::getContainer()->get(ClockInterface::class),
         );
 
         self::assertSame('[]', $component->getStoragesJson());
@@ -157,6 +163,9 @@ final class AdminOnboardingFormTest extends KernelTestCase
             new NullLogger(),
             $container->get(PlatformSettingsRepository::class),
             $container->get(StorageAvailabilityChecker::class),
+            $container->get(OrderRepository::class),
+            $container->get(RentalRenewalResolver::class),
+            $container->get(ClockInterface::class),
         );
 
         $component->placeId = $place->id->toRfc4122();

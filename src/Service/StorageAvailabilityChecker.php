@@ -7,6 +7,7 @@ namespace App\Service;
 use App\Entity\Contract;
 use App\Entity\Order;
 use App\Entity\Storage;
+use App\Entity\StorageUnavailability;
 use App\Enum\StorageStatus;
 use App\Repository\ContractRepository;
 use App\Repository\OrderRepository;
@@ -33,8 +34,11 @@ final readonly class StorageAvailabilityChecker
     /**
      * Check if a storage is available for a given period.
      *
-     * @param Order|null    $excludeOrder    Order to exclude from check (for updates)
-     * @param Contract|null $excludeContract Contract to exclude from check (for updates)
+     * @param Order|null                 $excludeOrder         Order to exclude from check (for updates)
+     * @param Contract|null              $excludeContract      Contract to exclude from check (for updates)
+     * @param StorageUnavailability|null $ignoreUnavailability a block that is about to be lifted for this very
+     *                                                         booking (rental renewal takes over the vacate hold
+     *                                                         it put on its own unit); every other block still counts
      */
     public function isAvailable(
         Storage $storage,
@@ -42,17 +46,20 @@ final readonly class StorageAvailabilityChecker
         ?\DateTimeImmutable $endDate,
         ?Order $excludeOrder = null,
         ?Contract $excludeContract = null,
+        ?StorageUnavailability $ignoreUnavailability = null,
     ): bool {
-        // Check current storage status - if manually unavailable, it's not available
-        if (StorageStatus::MANUALLY_UNAVAILABLE === $storage->status) {
+        // Check current storage status - if manually unavailable, it's not available.
+        // When a block is being lifted, the status may still reflect it: the
+        // overlap query below decides instead (it catches every OTHER block,
+        // open-ended ones included).
+        if (StorageStatus::MANUALLY_UNAVAILABLE === $storage->status && null === $ignoreUnavailability) {
             return false;
         }
 
         // Check for overlapping manual unavailability
-        $unavailabilities = $this->unavailabilityRepository->findOverlappingByStorage(
-            $storage,
-            $startDate,
-            $endDate,
+        $unavailabilities = array_filter(
+            $this->unavailabilityRepository->findOverlappingByStorage($storage, $startDate, $endDate),
+            static fn (StorageUnavailability $block): bool => null === $ignoreUnavailability || !$block->id->equals($ignoreUnavailability->id),
         );
         if (count($unavailabilities) > 0) {
             return false;

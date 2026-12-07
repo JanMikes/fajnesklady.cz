@@ -10,6 +10,7 @@ use App\Enum\PaymentMethod;
 use App\Form\Address\HasBillingAddress;
 use App\Service\PriceCalculator;
 use App\Validator\AddressExists;
+use App\Value\RentalRenewal;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
@@ -122,6 +123,50 @@ final class AdminOnboardingFormData implements HasBillingAddress
         return null !== $this->billingStreet && '' !== $this->billingStreet
             && null !== $this->billingCity && '' !== $this->billingCity
             && null !== $this->billingPostalCode && '' !== $this->billingPostalCode;
+    }
+
+    /**
+     * Rental renewal: the same customer, unit, payment arrangement and price
+     * as the terminated rental, from today to the original end. The old
+     * contract's debt is prefilled — the handler moves it into this order and
+     * refuses anything lower (see AdminOnboardingHandler::resolveRenewal()).
+     */
+    public static function forRenewal(RentalRenewal $renewal): self
+    {
+        $previous = $renewal->previousOrder;
+        $contract = $renewal->contract;
+        $user = $previous->user;
+
+        $data = new self();
+        $data->email = $user->email;
+        $data->firstName = $user->firstName;
+        $data->lastName = $user->lastName;
+        $data->phone = $user->phone;
+        $data->birthDate = $user->birthDate;
+        $data->invoiceToCompany = null !== $user->companyName && '' !== $user->companyName;
+        $data->companyName = $user->companyName;
+        $data->companyId = $user->companyId;
+        $data->companyVatId = $user->companyVatId;
+        $data->billingStreet = $user->billingStreet;
+        $data->billingCity = $user->billingCity;
+        $data->billingPostalCode = $user->billingPostalCode;
+
+        $data->startDate = $renewal->suggestedStartDate;
+        $data->endDate = $renewal->suggestedEndDate;
+        $data->paymentMethod = $previous->paymentMethod;
+        $data->paymentFrequency = $contract->paymentFrequency;
+
+        $individual = $contract->individualMonthlyAmount;
+        $data->monthlyPriceMode = match (true) {
+            null === $individual => 'standard',
+            0 === $individual => 'free',
+            default => 'custom',
+        };
+        $data->customMonthlyPriceInCzk = null !== $individual && $individual > 0 ? $individual / 100 : null;
+
+        $data->debtAmountInCzk = $renewal->hasDebt() ? $renewal->debtInHaler / 100 : null;
+
+        return $data;
     }
 
     public function startsInPast(): bool

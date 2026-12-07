@@ -159,6 +159,24 @@ class Order implements EntityWithEvents
     #[ORM\Column(nullable: true)]
     public private(set) ?int $onboardingDebtInHaler = null;
 
+    /**
+     * Set when an admin renews a rental that ended without notice (non-payment
+     * or admin termination): this order is the continuation of $renewalOf.
+     * Blocks a second renewal of the same order and links the two both ways.
+     */
+    #[ORM\ManyToOne(targetEntity: self::class)]
+    #[ORM\JoinColumn(nullable: true)]
+    public private(set) ?Order $renewalOf = null;
+
+    /**
+     * The part of $onboardingDebtInHaler that was moved over from the previous
+     * contract's post-termination debt at renewal. If this order is cancelled
+     * or expires before the debt is paid, that amount goes back to the old
+     * contract ({@see \App\Event\RevertDeadRenewalHandler}).
+     */
+    #[ORM\Column(nullable: true)]
+    public private(set) ?int $renewalTransferredDebtInHaler = null;
+
     #[ORM\Column(nullable: true)]
     public private(set) ?\DateTimeImmutable $debtPaidAt = null;
 
@@ -621,6 +639,21 @@ class Order implements EntityWithEvents
     public function setOnboardingDebt(int $amountInHaler): void
     {
         $this->onboardingDebtInHaler = $amountInHaler;
+    }
+
+    public function markAsRenewalOf(Order $previous, int $transferredDebtInHaler): void
+    {
+        if ($previous->id->equals($this->id)) {
+            throw new \InvalidArgumentException('An order cannot renew itself.');
+        }
+
+        $this->renewalOf = $previous;
+        $this->renewalTransferredDebtInHaler = $transferredDebtInHaler > 0 ? $transferredDebtInHaler : null;
+    }
+
+    public function isRenewal(): bool
+    {
+        return null !== $this->renewalOf;
     }
 
     public function hasUnpaidDebt(): bool

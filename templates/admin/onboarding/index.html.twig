@@ -1,16 +1,30 @@
 {% extends 'portal/layout.html.twig' %}
 
-{% block title %}Onboarding zákazníků - Admin{% endblock %}
+{% block title %}{{ renewal ? 'Obnovení pronájmu' : 'Onboarding zákazníků' }} - Admin{% endblock %}
 
 {% block breadcrumb %}
-    {% include 'components/breadcrumb.html.twig' with {breadcrumb_items: [
-        {label: 'Onboarding zákazníků'},
-    ]} %}
+    {% if renewal %}
+        {% include 'components/breadcrumb.html.twig' with {breadcrumb_items: [
+            {label: 'Objednávka ' ~ renewal.previousOrder.id|slice(0, 8)|upper, url: path('admin_order_detail', {id: renewal.previousOrder.id})},
+            {label: 'Obnovení pronájmu'},
+        ]} %}
+    {% else %}
+        {% include 'components/breadcrumb.html.twig' with {breadcrumb_items: [
+            {label: 'Onboarding zákazníků'},
+        ]} %}
+    {% endif %}
 {% endblock %}
 
 {% block content %}
-    <h1 class="text-3xl font-bold mb-6">Onboarding zákazníků</h1>
-    <p class="text-gray-600 mb-8">Vyplňte údaje zákazníka a vyberte skladovou jednotku. Zákazník obdrží odkaz k podpisu smlouvy.</p>
+    {% if renewal %}
+        <h1 class="text-3xl font-bold mb-6">Obnovení pronájmu</h1>
+        <p class="text-gray-600 mb-8">Údaje jsou předvyplněné z ukončeného pronájmu. Zkontrolujte termín, cenu a způsob platby a odešlete. Zákazník dostane odkaz k podpisu nové smlouvy.</p>
 
-    {{ component('AdminOnboardingForm') }}
+        {{ component('AdminOnboardingForm', {renewalOfOrderId: renewal.previousOrder.id.toRfc4122()}) }}
+    {% else %}
+        <h1 class="text-3xl font-bold mb-6">Onboarding zákazníků</h1>
+        <p class="text-gray-600 mb-8">Vyplňte údaje zákazníka a vyberte skladovou jednotku. Zákazník obdrží odkaz k podpisu smlouvy.</p>
+
+        {{ component('AdminOnboardingForm') }}
+    {% endif %}
 {% endblock %}

@@ -22,6 +22,7 @@ use App\Repository\StorageUnavailabilityRepository;
 use App\Repository\UserRepository;
 use App\Service\AuditLogger;
 use App\Service\Identity\ProvideIdentity;
+use App\Service\Order\RentalRenewalResolver;
 use App\Service\OrderService;
 use App\Service\Payment\VariableSymbolGenerator;
 use App\Service\PriceCalculator;
@@ -221,6 +222,10 @@ final class AdminOnboardingHandlerTest extends TestCase
             $clock,
             $identityProvider,
             sys_get_temp_dir(),
+            $orderRepository,
+            new RentalRenewalResolver($contractRepository, $orderRepository, $unavailabilityRepository, $availabilityChecker),
+            $unavailabilityRepository,
+            $auditLogger,
         );
 
         return ($handler)($command);

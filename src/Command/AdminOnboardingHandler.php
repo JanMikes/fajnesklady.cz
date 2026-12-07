@@ -5,16 +5,23 @@ declare(strict_types=1);
 namespace App\Command;
 
 use App\Entity\Order;
+use App\Entity\StorageUnavailability;
 use App\Entity\User;
 use App\Enum\BillingMode;
 use App\Enum\PaymentFrequency;
 use App\Enum\PaymentMethod;
 use App\Event\AdminOnboardingInitiated;
+use App\Repository\OrderRepository;
+use App\Repository\StorageUnavailabilityRepository;
 use App\Repository\UserRepository;
+use App\Service\AuditLogger;
 use App\Service\Identity\ProvideIdentity;
+use App\Service\Order\RentalRenewalResolver;
 use App\Service\OrderService;
+use App\Value\RentalRenewal;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
+use Symfony\Component\Uid\Uuid;
 
 #[AsMessageHandler]
 final readonly class AdminOnboardingHandler
@@ -27,6 +34,10 @@ final readonly class AdminOnboardingHandler
         private ClockInterface $clock,
         private ProvideIdentity $identityProvider,
         private string $contractsDirectory,
+        private OrderRepository $orderRepository,
+        private RentalRenewalResolver $renewalResolver,
+        private StorageUnavailabilityRepository $unavailabilityRepository,
+        private AuditLogger $auditLogger,
     ) {
     }
 
@@ -52,6 +63,11 @@ final readonly class AdminOnboardingHandler
 
         $createdByAdmin = $this->userRepository->get($command->createdByAdminId);
 
+        $renewal = null !== $command->renewalOfOrderId
+            ? $this->resolveRenewal($command, $command->renewalOfOrderId, $user, $now)
+            : null;
+        $liftedHold = null !== $renewal ? $this->liftVacateHold($renewal, $command, $now) : null;
+
         if ($command->letCustomerChoosePayment) {
             // Spec 088: deferred choice. Provisional MONTHLY standard-ceník order;
             // the customer picks method + frequency at signing
@@ -68,6 +84,7 @@ final readonly class AdminOnboardingHandler
                 paymentFrequency: PaymentFrequency::MONTHLY,
                 preSelectedStorage: $command->storage,
                 monthlyPriceOverride: null,
+                liftedHold: $liftedHold,
             );
             $order->markAsAdminCreated();
             $order->markCustomerChoosesPayment();
@@ -92,6 +109,7 @@ final readonly class AdminOnboardingHandler
                 paymentFrequency: $paymentFrequency,
                 preSelectedStorage: $command->storage,
                 monthlyPriceOverride: $command->individualMonthlyAmount,
+                liftedHold: $liftedHold,
             );
 
             $order->markAsAdminCreated();
@@ -129,6 +147,10 @@ final readonly class AdminOnboardingHandler
             $order->setOnboardingDebt($command->debtInHaler);
         }
 
+        if (null !== $renewal) {
+            $this->takeOverRenewedRental($order, $renewal);
+        }
+
         if (null !== $command->uploadedContractPath) {
             $contractPath = $this->moveContractDocument($command->uploadedContractPath, $order);
             $order->setUploadedContractDocumentPath($contractPath);
@@ -146,6 +168,126 @@ final readonly class AdminOnboardingHandler
         ));
 
         return $order;
+    }
+
+    /**
+     * Guards of a rental renewal. Enforced here, not only in the form: the
+     * e-mail field stays editable, and getOrCreateUser() would silently create
+     * another customer — who would then inherit this customer's debt.
+     */
+    private function resolveRenewal(AdminOnboardingCommand $command, Uuid $previousOrderId, User $user, \DateTimeImmutable $now): RentalRenewal
+    {
+        $previous = $this->orderRepository->find($previousOrderId);
+        if (null === $previous) {
+            throw new \DomainException('Původní objednávka k obnovení neexistuje.');
+        }
+
+        $renewal = $this->renewalResolver->resolve($previous, $now);
+        if (null === $renewal) {
+            throw new \DomainException('Tento pronájem nelze obnovit: smlouva nebyla ukončena pro neplacení ani administrátorem.');
+        }
+
+        if (null !== $renewal->liveRenewal) {
+            throw new \DomainException(sprintf('Pronájem už byl obnoven objednávkou %s.', strtoupper(substr($renewal->liveRenewal->id->toRfc4122(), 0, 8))));
+        }
+
+        if (!$user->id->equals($previous->user->id)) {
+            throw new \DomainException(sprintf('Obnovení musí být na stejného zákazníka jako původní pronájem (%s). Zadaný e-mail patří někomu jinému.', $previous->user->email));
+        }
+
+        // The old debt moves into this order and must not shrink on the way:
+        // a lower figure here would be a write-off without the write-off's
+        // password-confirmed danger modal and audit reason.
+        if (($command->debtInHaler ?? 0) < $renewal->debtInHaler) {
+            throw new \DomainException(sprintf('Dluh k úhradě nesmí být nižší než dluh z ukončené smlouvy (%s Kč). Pokud ho chcete snížit, odepište ho nejdřív na původní objednávce.', number_format($renewal->debtInHaler / 100, 0, ',', ' ')));
+        }
+
+        return $renewal;
+    }
+
+    /**
+     * The renewal takes over the unit it held for the vacate period: delete
+     * that block and, unless another one covers today, put the unit back to
+     * available — the new order blocks it by date from here on. Renewing into
+     * a different unit leaves the hold alone (the customer still has to move
+     * their things out).
+     */
+    private function liftVacateHold(RentalRenewal $renewal, AdminOnboardingCommand $command, \DateTimeImmutable $now): ?StorageUnavailability
+    {
+        $hold = $renewal->vacateHold;
+        if (null === $hold || !$command->storage->id->equals($renewal->contract->storage->id)) {
+            return null;
+        }
+
+        $this->unavailabilityRepository->delete($hold);
+
+        $otherActiveBlocks = array_filter(
+            $this->unavailabilityRepository->findActiveByStorageOnDate($command->storage, $now),
+            static fn (StorageUnavailability $block): bool => !$block->id->equals($hold->id),
+        );
+        if ([] === $otherActiveBlocks) {
+            $command->storage->release($now);
+        }
+
+        $this->auditLogger->log(
+            entityType: 'storage',
+            entityId: $command->storage->id->toRfc4122(),
+            eventType: 'vacate_hold_lifted',
+            payload: ['contract_id' => $renewal->contract->id->toRfc4122(), 'reason' => 'rental renewed'],
+            orderId: $renewal->previousOrder->id,
+            userIdContext: $renewal->previousOrder->user->id,
+        );
+
+        return $hold;
+    }
+
+    /**
+     * Link the orders and move the old contract's debt into this order's
+     * onboarding debt, so the customer clears everything in one flow (sign →
+     * debt → first payment) and the debt lives in exactly one place.
+     */
+    private function takeOverRenewedRental(Order $order, RentalRenewal $renewal): void
+    {
+        $previous = $renewal->previousOrder;
+        $contract = $renewal->contract;
+
+        if ($renewal->hasDebt()) {
+            $contract->reduceOutstandingDebt($renewal->debtInHaler);
+
+            $this->auditLogger->log(
+                entityType: 'contract',
+                entityId: $contract->id->toRfc4122(),
+                eventType: 'debt_transferred_to_renewal',
+                payload: [
+                    'amount' => $renewal->debtInHaler,
+                    'renewal_order_id' => $order->id->toRfc4122(),
+                ],
+                orderId: $previous->id,
+                userIdContext: $previous->user->id,
+            );
+        }
+
+        $order->markAsRenewalOf($previous, $renewal->debtInHaler);
+
+        $this->auditLogger->log(
+            entityType: 'order',
+            entityId: $previous->id->toRfc4122(),
+            eventType: 'rental_renewed',
+            payload: ['renewal_order_id' => $order->id->toRfc4122()],
+            orderId: $previous->id,
+            userIdContext: $previous->user->id,
+        );
+        $this->auditLogger->log(
+            entityType: 'order',
+            entityId: $order->id->toRfc4122(),
+            eventType: 'renewal_created',
+            payload: [
+                'previous_order_id' => $previous->id->toRfc4122(),
+                'transferred_debt' => $renewal->debtInHaler,
+            ],
+            orderId: $order->id,
+            userIdContext: $order->user->id,
+        );
     }
 
     private function moveContractDocument(string $sourcePath, Order $order): string

@@ -284,6 +284,34 @@ final readonly class ProcessIncomingBankTransactionHandler
     ): void {
         $contract = $this->contractRepository->findByOrder($order);
 
+        // A renewed rental: the customer still holds the old VS (the
+        // termination e-mail's QR code, their banking template). Once the
+        // renewal took over the old debt, nothing is owed on the old order and
+        // the allocator would park the money as credit on a dead contract —
+        // send it to the renewal instead, where the debt and the rent now live.
+        if (null !== $contract && $contract->isTerminated() && !$contract->hasOutstandingDebt() && !$order->hasUnpaidDebt()) {
+            $renewal = $this->orderRepository->findLiveRenewalOf($order);
+
+            if (null !== $renewal) {
+                $this->auditLogger->log(
+                    entityType: 'bank_transaction',
+                    entityId: $bankTx->id->toRfc4122(),
+                    eventType: 'forwarded_to_renewal',
+                    payload: [
+                        'order_id' => $order->id->toRfc4122(),
+                        'renewal_order_id' => $renewal->id->toRfc4122(),
+                        'amount' => $bankTx->amount,
+                    ],
+                    orderId: $renewal->id,
+                    userIdContext: $renewal->user->id,
+                );
+
+                $this->matchToOrder($bankTx, $renewal, $matchMethod, $now);
+
+                return;
+            }
+        }
+
         $plan = $this->paymentAllocator->plan($order, $contract, $bankTx->amount, $now);
 
         // The allocator itself refuses to put money toward a card order's first

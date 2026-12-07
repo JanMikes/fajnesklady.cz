@@ -91,6 +91,21 @@
         </dl>
     </div>
 
+    {% if order.renewalOf %}
+        <div class="mb-6 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900" data-renewal-of>
+            Obnovení pronájmu z objednávky
+            <a href="{{ path('admin_order_detail', {id: order.renewalOf.id}) }}" class="link font-mono">{{ order.renewalOf.id|slice(0, 8)|upper }}</a>
+            (smlouva ukončena pro neplacení / administrátorem).
+            {% if order.renewalTransferredDebtInHaler %}
+                Převzatý dluh {{ (order.renewalTransferredDebtInHaler / 100)|number_format(0, ',', ' ') }} Kč je součástí dluhu níže.
+            {% endif %}
+        </div>
+    {% endif %}
+
+    {% if renewal %}
+        {% include 'admin/order/_renewal_panel.html.twig' with {renewal: renewal} only %}
+    {% endif %}
+
     {% if isUserOverdue %}
         <div class="mb-6 bg-red-50 border border-red-300 rounded-lg p-4 flex items-start gap-3">
             <svg class="w-5 h-5 flex-shrink-0 mt-0.5 text-red-600" fill="currentColor" viewBox="0 0 20 20">

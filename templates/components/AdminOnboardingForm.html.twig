@@ -25,6 +25,57 @@
                 {{ this.submitError }}
             </div>
         {% endif %}
+
+        {% set renewal = this.renewal %}
+        {% if renewal %}
+            {% set previousStorage = renewal.contract.storage %}
+            <div class="rounded-lg border border-blue-300 bg-blue-50 p-4 sm:p-5 text-sm text-blue-900" data-renewal-banner>
+                <h2 class="text-lg font-bold text-blue-900">
+                    Obnovení pronájmu z objednávky
+                    <a href="{{ path('admin_order_detail', {id: renewal.previousOrder.id}) }}" class="link font-mono">{{ renewal.previousOrder.id|slice(0, 8)|upper }}</a>
+                </h2>
+                <p class="mt-1">
+                    {{ renewal.previousOrder.user.displayName }} · {{ previousStorage.storageType.name }} č. {{ previousStorage.number }} · {{ previousStorage.place.name }}
+                    · smlouva ukončena {{ renewal.contract.terminatedAt ? renewal.contract.terminatedAt|date('d.m.Y') : '—' }}
+                </p>
+
+                <p class="mt-3 font-semibold">Po odeslání:</p>
+                <ol class="mt-1 list-decimal pl-5 space-y-1">
+                    <li>Vznikne nová objednávka navázaná na tu původní a zákazník dostane e-mailem odkaz k podpisu nové smlouvy.</li>
+                    {% if renewal.hasDebt %}
+                        <li>
+                            <strong>Dluh {{ (renewal.debtInHaler / 100)|number_format(0, ',', ' ') }} Kč</strong> z ukončené smlouvy se přesune do nové objednávky.
+                            Zákazník ho po podpisu zaplatí jako první (kartou nebo převodem), pak první nájem.
+                            Platba na starý variabilní symbol {{ renewal.previousOrder.variableSymbol ?? '' }} se započte do nové objednávky automaticky.
+                            Když objednávka propadne nebo ji zrušíte, dluh se vrátí na původní smlouvu.
+                        </li>
+                    {% else %}
+                        <li>Ukončená smlouva nemá žádný dluh.</li>
+                    {% endif %}
+                    {% if not renewal.sameUnitAvailable %}
+                        <li class="text-red-800">
+                            <strong>Původní jednotka č. {{ previousStorage.number }} je od dneška obsazená nebo blokovaná.</strong>
+                            Zkontrolujte její objednávky a Nedostupnosti, nebo vyberte jinou jednotku. Blokace na původní jednotce zůstane, dokud ji zákazník nevyklidí.
+                        </li>
+                    {% elseif renewal.vacateHold %}
+                        <li>
+                            Zruší se blokace jednotky č. {{ previousStorage.number }} na vyklizení{% if renewal.vacateHold.endDate %} (do {{ renewal.vacateHold.endDate|date('d.m.Y') }}){% endif %}: „{{ renewal.vacateHold.reason|length > 90 ? renewal.vacateHold.reason|slice(0, 89) ~ '…' : renewal.vacateHold.reason }}“. Jednotka zůstane zákazníkovi.
+                            Když objednávka propadne nebo ji zrušíte, jednotka se znovu zablokuje na vyklizení.
+                        </li>
+                    {% else %}
+                        <li>Jednotka č. {{ previousStorage.number }} je volná a zůstane zákazníkovi.</li>
+                    {% endif %}
+                </ol>
+
+                {% if renewal.gapDays > 0 %}
+                    <p class="mt-3">
+                        <span class="font-semibold">Dny od ukončení do dneška ({{ renewal.gapDays }} {{ renewal.gapDays == 1 ? 'den' : (renewal.gapDays < 5 ? 'dny' : 'dní') }}) nejsou v dluhu.</span>
+                        Odpovídají asi {{ (renewal.gapAmountInHaler / 100)|number_format(0, ',', ' ') }} Kč. Chcete-li je účtovat, přičtěte je k dluhu dole, jinak je zákazníkovi odpouštíte.
+                    </p>
+                {% endif %}
+                <p class="mt-3 text-blue-800">Tip: platba kartou (automatické stržení) zabrání tomu, aby zákazník platbu znovu přehlédl.</p>
+            </div>
+        {% endif %}
         {# 1. Kontaktní údaje zákazníka #}
         <div class="card">
             <div class="card-body">
@@ -529,10 +580,19 @@
         <div class="card">
             <div class="card-body">
                 <h2 class="text-lg font-bold text-gray-900 mb-4">Dluh z předchozí smlouvy</h2>
-                <p class="text-sm text-gray-600 mb-3">
-                    Pokud má zákazník nevyplacený dluh z předchozí smlouvy, zadejte částku.
-                    Zákazník musí dluh uhradit před zahájením nového pronájmu.
-                </p>
+                {% if renewal and renewal.hasDebt %}
+                    <p class="text-sm text-gray-600 mb-3">
+                        Předvyplněno dluhem z ukončené smlouvy ({{ (renewal.debtInHaler / 100)|number_format(0, ',', ' ') }} Kč) a nižší být nemůže.
+                        Pokud chcete část odpustit, odepište ji nejdřív na původní objednávce.
+                        {% if renewal.gapDays > 0 %}Můžete přičíst dny od ukončení (asi {{ (renewal.gapAmountInHaler / 100)|number_format(0, ',', ' ') }} Kč).{% endif %}
+                        Zákazník musí dluh uhradit před zahájením nového pronájmu.
+                    </p>
+                {% else %}
+                    <p class="text-sm text-gray-600 mb-3">
+                        Pokud má zákazník nevyplacený dluh z předchozí smlouvy, zadejte částku.
+                        Zákazník musí dluh uhradit před zahájením nového pronájmu.
+                    </p>
+                {% endif %}
                 {{ form_row(form.debtAmountInCzk) }}
             </div>
         </div>
@@ -550,7 +610,7 @@
                     <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                     <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
                 </svg>
-                Vytvořit onboarding
+                {{ renewal ? 'Obnovit pronájem' : 'Vytvořit onboarding' }}
             </button>
         </div>
     </div>

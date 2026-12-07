@@ -9,6 +9,7 @@ use App\Entity\Order;
 use App\Entity\Place;
 use App\Entity\Storage;
 use App\Entity\StorageType;
+use App\Entity\StorageUnavailability;
 use App\Entity\User;
 use App\Enum\PaymentFrequency;
 use App\Enum\PaymentMethod;
@@ -56,6 +57,7 @@ final readonly class OrderService
         PaymentFrequency $paymentFrequency = PaymentFrequency::MONTHLY,
         ?Storage $preSelectedStorage = null,
         ?int $monthlyPriceOverride = null,
+        ?StorageUnavailability $liftedHold = null,
     ): Order {
         // Spec 076: every new order is fixed-term. The nullable signature only
         // survives so form-layer callers can pass through without asserting.
@@ -110,7 +112,10 @@ final readonly class OrderService
         // drifts (e.g. OCCUPIED from a future booking) and would reject free windows.
         $this->storageRepository->lockForBooking($storage);
 
-        if (!$this->availabilityChecker->isAvailable($storage, $startDate, $endDate)) {
+        // $liftedHold: a rental renewal removes the vacate hold on its own unit
+        // in this same transaction; the removal is not flushed yet, so the
+        // overlap query would still return it.
+        if (!$this->availabilityChecker->isAvailable($storage, $startDate, $endDate, ignoreUnavailability: $liftedHold)) {
             throw NoStorageAvailable::forStorageType($storageType, $startDate, $endDate);
         }
 

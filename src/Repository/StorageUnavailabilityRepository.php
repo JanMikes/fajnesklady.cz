@@ -68,6 +68,41 @@ class StorageUnavailabilityRepository
     }
 
     /**
+     * The vacate-period block put on a unit after a no-notice termination
+     * (VOP čl. X) that has not lapsed yet. Created by the system since
+     * 2026-12-04 ({@see \App\Service\ContractService}); before that, and
+     * whenever an admin does it by hand, it is an admin block — so match by
+     * shape, not only by the missing creator: a bounded block on that unit
+     * starting around the termination day and no longer than the vacate
+     * period. System blocks win; a long maintenance block never matches.
+     */
+    public function findVacateHold(Storage $storage, \DateTimeImmutable $terminationDay, \DateTimeImmutable $today, int $vacatePeriodDays): ?StorageUnavailability
+    {
+        $day = $terminationDay->setTime(0, 0);
+
+        return $this->entityManager->createQueryBuilder()
+            ->select('su')
+            ->addSelect('CASE WHEN su.createdBy IS NULL THEN 0 ELSE 1 END AS HIDDEN systemFirst')
+            ->from(StorageUnavailability::class, 'su')
+            ->where('su.storage = :storage')
+            ->andWhere('su.endDate IS NOT NULL')
+            ->andWhere('su.endDate >= :today')
+            ->andWhere('su.startDate >= :earliestStart')
+            ->andWhere('su.startDate <= :latestStart')
+            ->andWhere('su.endDate <= :latestEnd')
+            ->setParameter('storage', $storage)
+            ->setParameter('today', $today->setTime(0, 0))
+            ->setParameter('earliestStart', $day->modify('-1 day'))
+            ->setParameter('latestStart', $day->modify('+3 days'))
+            ->setParameter('latestEnd', $day->modify(sprintf('+%d days', $vacatePeriodDays + 3)))
+            ->orderBy('systemFirst', 'ASC')
+            ->addOrderBy('su.startDate', 'DESC')
+            ->setMaxResults(1)
+            ->getQuery()
+            ->getOneOrNullResult();
+    }
+
+    /**
      * Find unavailability records that overlap with a given period.
      *
      * @return StorageUnavailability[]

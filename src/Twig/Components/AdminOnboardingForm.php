@@ -9,18 +9,23 @@ use App\Entity\Order;
 use App\Entity\Place;
 use App\Entity\Storage;
 use App\Entity\StorageType;
+use App\Entity\StorageUnavailability;
 use App\Entity\User;
 use App\Enum\PaymentFrequency;
 use App\Form\AdminOnboardingFormData;
 use App\Form\AdminOnboardingFormType;
+use App\Repository\OrderRepository;
 use App\Repository\PlaceRepository;
 use App\Repository\PlatformSettingsRepository;
 use App\Repository\StorageRepository;
 use App\Repository\StorageTypeRepository;
 use App\Service\Messenger\HandlerFailureUnwrap;
+use App\Service\Order\RentalRenewalResolver;
 use App\Service\PriceCalculator;
 use App\Service\StorageAvailabilityChecker;
 use App\Value\OnboardingSchedulePreview;
+use App\Value\RentalRenewal;
+use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\Form\FormInterface;
@@ -55,6 +60,17 @@ final class AdminOnboardingForm extends AbstractController
     public ?string $submitError = null;
 
     /**
+     * Rental renewal mode: the order whose no-notice-terminated rental this
+     * onboarding continues. Set once at mount from the "Obnovit pronájem"
+     * link, never writable from the browser.
+     */
+    #[LiveProp]
+    public ?string $renewalOfOrderId = null;
+
+    private ?RentalRenewal $renewal = null;
+    private bool $renewalResolved = false;
+
+    /**
      * Surfaced next to the place/storage selection when the admin submits
      * without having picked a storage unit (or place/type). Rendered as a
      * [data-live-error] anchor so live-form-scroll lands the page on it.
@@ -72,7 +88,58 @@ final class AdminOnboardingForm extends AbstractController
         private readonly LoggerInterface $logger,
         private readonly PlatformSettingsRepository $platformSettingsRepository,
         private readonly StorageAvailabilityChecker $availabilityChecker,
+        private readonly OrderRepository $orderRepository,
+        private readonly RentalRenewalResolver $renewalResolver,
+        private readonly ClockInterface $clock,
     ) {
+    }
+
+    public function mount(?string $renewalOfOrderId = null): void
+    {
+        $this->renewalOfOrderId = $renewalOfOrderId;
+
+        $renewal = $this->getRenewal();
+        if (null === $renewal || !$renewal->isEligible()) {
+            return;
+        }
+
+        $storage = $renewal->contract->storage;
+        $this->placeId = $storage->place->id->toRfc4122();
+        $this->storageTypeId = $storage->storageType->id->toRfc4122();
+        if ($renewal->sameUnitAvailable) {
+            $this->storageId = $storage->id->toRfc4122();
+        }
+    }
+
+    public function getRenewal(): ?RentalRenewal
+    {
+        if ($this->renewalResolved) {
+            return $this->renewal;
+        }
+        $this->renewalResolved = true;
+
+        if (null === $this->renewalOfOrderId || !Uuid::isValid($this->renewalOfOrderId)) {
+            return null;
+        }
+
+        $previous = $this->orderRepository->find(Uuid::fromString($this->renewalOfOrderId));
+
+        return $this->renewal = null !== $previous ? $this->renewalResolver->resolve($previous, $this->clock->now()) : null;
+    }
+
+    /**
+     * The vacate hold the renewal lifts — only when booking the renewed
+     * rental's own unit; any other unit keeps every block it has.
+     */
+    private function holdLiftedFor(Storage $storage): ?StorageUnavailability
+    {
+        $renewal = $this->getRenewal();
+
+        if (null === $renewal || !$renewal->contract->storage->id->equals($storage->id)) {
+            return null;
+        }
+
+        return $renewal->vacateHold;
     }
 
     public function getBankTransferSurchargeInCzk(): float
@@ -85,7 +152,12 @@ final class AdminOnboardingForm extends AbstractController
      */
     protected function instantiateForm(): FormInterface
     {
-        return $this->createForm(AdminOnboardingFormType::class, new AdminOnboardingFormData());
+        $renewal = $this->getRenewal();
+        $data = null !== $renewal && $renewal->isEligible()
+            ? AdminOnboardingFormData::forRenewal($renewal)
+            : new AdminOnboardingFormData();
+
+        return $this->createForm(AdminOnboardingFormType::class, $data);
     }
 
     /**
@@ -216,6 +288,18 @@ final class AdminOnboardingForm extends AbstractController
         foreach ($storages as $storage) {
             $key = $storage->id->toRfc4122();
             $available = $availability[$key] ?? null;
+            $status = null !== $available ? $available->derivedStatus->value : $storage->status->value;
+            $isAvailable = null !== $available && $available->isAvailable;
+
+            // Renewal: the renewed rental's own unit is free for it once its
+            // vacate hold is lifted (done on submit).
+            $liftedHold = $this->holdLiftedFor($storage);
+            if (null !== $window && null !== $liftedHold && !$isAvailable
+                && $this->availabilityChecker->isAvailable($storage, $window[0], $window[1], ignoreUnavailability: $liftedHold)) {
+                $isAvailable = true;
+                $status = 'available';
+            }
+
             $payload[] = [
                 'id' => $key,
                 'number' => $storage->number,
@@ -223,8 +307,8 @@ final class AdminOnboardingForm extends AbstractController
                 'storageTypeName' => $storage->storageType->name,
                 'dimensions' => $storage->storageType->getDimensionsInMeters(),
                 'coordinates' => $storage->coordinates,
-                'status' => null !== $available ? $available->derivedStatus->value : $storage->status->value,
-                'available' => null !== $available && $available->isAvailable,
+                'status' => $status,
+                'available' => $isAvailable,
                 'lockCode' => $storage->lockCode,
                 'tenantName' => null,
                 'rentedFrom' => null,
@@ -429,7 +513,7 @@ final class AdminOnboardingForm extends AbstractController
             return;
         }
 
-        if (!$this->availabilityChecker->isAvailable($candidate, $window[0], $window[1])) {
+        if (!$this->availabilityChecker->isAvailable($candidate, $window[0], $window[1], ignoreUnavailability: $this->holdLiftedFor($candidate))) {
             $this->storageError = 'Tato skladová jednotka je ve zvoleném období obsazená nebo blokovaná. Vyberte jinou.';
 
             return;
@@ -526,6 +610,8 @@ final class AdminOnboardingForm extends AbstractController
             ? (int) round($formData->debtAmountInCzk * 100)
             : null;
 
+        $order = null;
+
         try {
             $envelope = $this->commandBus->dispatch(new AdminOnboardingCommand(
                 email: $formData->email,
@@ -553,6 +639,7 @@ final class AdminOnboardingForm extends AbstractController
                 uploadedContractPath: $uploadedContractPath,
                 debtInHaler: $debtInHaler,
                 letCustomerChoosePayment: $deferPayment,
+                renewalOfOrderId: null !== $this->getRenewal() ? $this->getRenewal()->previousOrder->id : null,
             ));
 
             $handledStamp = $envelope->last(HandledStamp::class);
@@ -584,6 +671,12 @@ final class AdminOnboardingForm extends AbstractController
             }
 
             return null;
+        }
+
+        // A renewal lands on the new order, where the admin sees the debt and
+        // the signing state of the continued rental.
+        if (null !== $this->getRenewal() && $order instanceof Order) {
+            return new RedirectResponse($this->urlGenerator->generate('admin_order_detail', ['id' => $order->id]));
         }
 
         return new RedirectResponse($this->urlGenerator->generate('admin_orders_list'));

@@ -21,6 +21,7 @@ use App\Repository\PaymentRepository;
 use App\Service\ContractService;
 use App\Service\Order\AdminOrderStageFactory;
 use App\Service\Order\OrderPaymentOverviewFactory;
+use App\Service\Order\RentalRenewalResolver;
 use App\Service\Overdue\OverdueChecker;
 use App\Service\PriceCalculator;
 use App\Service\Refund\RefundablePaymentResolver;
@@ -58,6 +59,7 @@ final class AdminOrderDetailController extends AbstractController
         private readonly ClockInterface $clock,
         private readonly PaymentRefundRepository $paymentRefundRepository,
         private readonly RefundablePaymentResolver $refundablePaymentResolver,
+        private readonly RentalRenewalResolver $renewalResolver,
     ) {
     }
 
@@ -147,6 +149,9 @@ final class AdminOrderDetailController extends AbstractController
             }
         }
 
+        // Null unless the rental ended without notice (non-payment / admin).
+        $renewal = $this->renewalResolver->resolve($order, $now);
+
         $stage = $this->stageFactory->build(
             order: $order,
             contract: $contract,
@@ -154,6 +159,7 @@ final class AdminOrderDetailController extends AbstractController
             pendingManualPayment: $pendingManualPayment,
             amountMismatchCount: count($mismatchTransactions),
             now: $now,
+            renewal: $renewal,
         );
 
         $paymentOverview = $this->paymentOverviewFactory->build(
@@ -192,6 +198,7 @@ final class AdminOrderDetailController extends AbstractController
             'bankTransferReceivedTotal' => $bankTransferReceivedTotal,
             'stage' => $stage,
             'paymentOverview' => $paymentOverview,
+            'renewal' => $renewal,
         ]);
     }
 }

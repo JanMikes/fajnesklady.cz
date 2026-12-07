@@ -14,6 +14,7 @@ use App\Enum\BillingMode;
 use App\Enum\FineType;
 use App\Enum\OrderStatus;
 use App\Enum\PaymentMethod;
+use App\Enum\TerminationReason;
 use App\Repository\PaymentRepository;
 use App\Service\AuditLogger;
 use Doctrine\ORM\EntityManagerInterface;
@@ -216,6 +217,42 @@ class AdminOrderDetailControllerTest extends WebTestCase
         $this->assertStringContainsString('nájem za období 1 837 Kč, přeplatek → kredit 63 Kč', $body);
         $this->assertStringNotContainsString('bank_transaction.allocated', $body);
         $this->assertStringNotContainsString('Ručně schvalovaná', $body);
+    }
+
+    public function testRentalTerminatedForNonPaymentOffersRenewal(): void
+    {
+        $this->client->loginUser($this->findAdmin(), 'main');
+        $contract = $this->entityManager->createQueryBuilder()
+            ->select('c')
+            ->from(Contract::class, 'c')
+            ->where('c.terminationReason = :reason')
+            ->setParameter('reason', TerminationReason::PAYMENT_FAILURE)
+            ->setMaxResults(1)
+            ->getQuery()
+            ->getOneOrNullResult();
+        \assert($contract instanceof Contract);
+        $orderId = $contract->order->id->toRfc4122();
+
+        $this->client->request('GET', '/portal/admin/orders/'.$orderId);
+
+        $this->assertResponseIsSuccessful();
+        self::assertSelectorTextContains('[data-renewal-panel]', 'Zákazník chce v pronájmu pokračovat?');
+        self::assertSelectorTextContains('[data-renewal-panel]', '3 500 Kč neuhrazeno');
+        self::assertSame(
+            '/portal/admin/onboarding?obnovit='.$orderId,
+            $this->client->getCrawler()->filter('[data-renewal-start]')->attr('href'),
+        );
+        $this->assertStringContainsString('Obnovit pronájem', (string) $this->client->getResponse()->getContent());
+    }
+
+    public function testRunningRentalShowsNoRenewalPanel(): void
+    {
+        $this->client->loginUser($this->findAdmin(), 'main');
+
+        $this->client->request('GET', '/portal/admin/orders/'.$this->findContractWithoutBankTransfers()->order->id->toRfc4122());
+
+        $this->assertResponseIsSuccessful();
+        self::assertSelectorNotExists('[data-renewal-panel]');
     }
 
     private function findContractWithoutBankTransfers(): Contract

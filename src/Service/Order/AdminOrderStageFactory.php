@@ -12,6 +12,7 @@ use App\Enum\OrderStatus;
 use App\Enum\PaymentMethod;
 use App\Enum\TerminationReason;
 use App\Value\OverdueContractView;
+use App\Value\RentalRenewal;
 
 /**
  * Computes the admin-header lifecycle stage of an order. Pure function of the
@@ -26,6 +27,7 @@ final readonly class AdminOrderStageFactory
         ?ManualPaymentRequest $pendingManualPayment,
         int $amountMismatchCount,
         \DateTimeImmutable $now,
+        ?RentalRenewal $renewal = null,
     ): AdminOrderStage {
         $problems = $this->collectProblems($order, $contract, $overdueView, $amountMismatchCount, $now);
 
@@ -54,7 +56,7 @@ final readonly class AdminOrderStageFactory
             OrderStatus::CREATED,
             OrderStatus::RESERVED,
             OrderStatus::AWAITING_PAYMENT => $this->buildPreCompletionStage($order, $problems),
-            OrderStatus::COMPLETED => $this->buildCompletedStage($order, $contract, $overdueView, $pendingManualPayment, $problems, $now),
+            OrderStatus::COMPLETED => $this->buildCompletedStage($order, $contract, $overdueView, $pendingManualPayment, $problems, $now, $renewal),
         };
     }
 
@@ -110,6 +112,7 @@ final readonly class AdminOrderStageFactory
         ?ManualPaymentRequest $pendingManualPayment,
         array $problems,
         \DateTimeImmutable $now,
+        ?RentalRenewal $renewal = null,
     ): AdminOrderStage {
         if (null === $contract) {
             return new AdminOrderStage(
@@ -129,7 +132,7 @@ final readonly class AdminOrderStageFactory
                 sublabel: null !== $contract->terminatedAt ? $contract->terminatedAt->format('d.m.Y') : null,
                 tone: $isPaymentFailure || $contract->hasOutstandingDebt() ? AdminOrderStage::TONE_RED : AdminOrderStage::TONE_GRAY,
                 problems: $problems,
-                nextStep: null,
+                nextStep: $this->describeRenewalStep($renewal),
             );
         }
 
@@ -182,6 +185,34 @@ final readonly class AdminOrderStageFactory
             tone: AdminOrderStage::TONE_GREEN,
             problems: $problems,
             nextStep: $nextStep,
+        );
+    }
+
+    /**
+     * What to do after a no-notice termination: the customer either continues
+     * (renewal) or vacates the unit and pays the debt.
+     */
+    private function describeRenewalStep(?RentalRenewal $renewal): ?string
+    {
+        if (null === $renewal) {
+            return null;
+        }
+
+        if (null !== $renewal->liveRenewal) {
+            return sprintf(
+                'Pronájem byl obnoven objednávkou %s — pokračujte tam.',
+                strtoupper(substr($renewal->liveRenewal->id->toRfc4122(), 0, 8)),
+            );
+        }
+
+        $vacate = null !== $renewal->vacateHold?->endDate
+            ? sprintf('vyklizení jednotky (do %s)', $renewal->vacateHold->endDate->format('d.m.Y'))
+            : 'vyklizení jednotky';
+
+        return sprintf(
+            'Chce zákazník pokračovat? Použijte „Obnovit pronájem" níže. Jinak počkejte na %s%s.',
+            $vacate,
+            $renewal->hasDebt() ? ' a úhradu dluhu' : '',
         );
     }
 

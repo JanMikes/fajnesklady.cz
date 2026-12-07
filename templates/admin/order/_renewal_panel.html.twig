@@ -1,0 +1,72 @@
+{# Shown on an order whose rental ended without notice (non-payment / admin).
+   Answers "the customer wants to continue — what now?" in one place. #}
+{% set contract = renewal.contract %}
+{% set storage = contract.storage %}
+
+{% if renewal.liveRenewal %}
+    <div class="mb-6 rounded-lg border border-green-300 bg-green-50 p-4 text-sm text-green-900" data-renewal-panel>
+        <strong>Pronájem byl obnoven</strong> objednávkou
+        <a href="{{ path('admin_order_detail', {id: renewal.liveRenewal.id}) }}" class="link font-mono">{{ renewal.liveRenewal.id|slice(0, 8)|upper }}</a>
+        ({{ renewal.liveRenewal.status.label() }}).
+        Podpis, dluh i další platby se řeší tam.
+    </div>
+{% else %}
+    <div class="mb-6 card border border-blue-200" data-renewal-panel>
+        <div class="card-body">
+            <div class="flex flex-wrap items-start justify-between gap-4">
+                <div class="max-w-2xl">
+                    <h3 class="text-lg font-medium text-gray-900">Zákazník chce v pronájmu pokračovat?</h3>
+                    <p class="mt-1 text-sm text-gray-600">
+                        Ukončenou smlouvu nejde vrátit zpět. Obnovení vytvoří novou objednávku pro stejného zákazníka
+                        od dneška do {{ renewal.suggestedEndDate|date('d.m.Y') }} se stejnou jednotkou, cenou a způsobem platby. Před odesláním vše uvidíte a můžete upravit.
+                    </p>
+
+                    <dl class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
+                        <div>
+                            <dt class="text-xs uppercase text-gray-500">Dluh z ukončené smlouvy</dt>
+                            <dd class="font-semibold {{ renewal.hasDebt ? 'text-red-700' : 'text-gray-900' }}">
+                                {% if renewal.hasDebt %}
+                                    {{ (renewal.debtInHaler / 100)|number_format(0, ',', ' ') }} Kč neuhrazeno
+                                    <span class="block font-normal text-gray-600">Přesune se do nové objednávky; zákazník ho zaplatí po podpisu.</span>
+                                {% else %}
+                                    žádný
+                                {% endif %}
+                            </dd>
+                        </div>
+                        <div>
+                            <dt class="text-xs uppercase text-gray-500">Jednotka č. {{ storage.number }}</dt>
+                            <dd class="font-semibold text-gray-900">
+                                {% if not renewal.sameUnitAvailable %}
+                                    <span class="text-red-700">od dneška obsazená nebo blokovaná</span>
+                                    <span class="block font-normal text-gray-600">Zkontrolujte objednávky a Nedostupnosti této jednotky, nebo při obnovení vyberte jinou.</span>
+                                {% elseif renewal.vacateHold %}
+                                    blokovaná na vyklizení{% if renewal.vacateHold.endDate %} do {{ renewal.vacateHold.endDate|date('d.m.Y') }}{% endif %}
+                                    <span class="block font-normal text-gray-600">Při obnovení se tato blokace zruší a jednotka zůstane zákazníkovi: „{{ renewal.vacateHold.reason|length > 90 ? renewal.vacateHold.reason|slice(0, 89) ~ '…' : renewal.vacateHold.reason }}“</span>
+                                {% else %}
+                                    volná
+                                {% endif %}
+                            </dd>
+                        </div>
+                        {% if renewal.gapDays > 0 %}
+                            <div class="sm:col-span-2">
+                                <dt class="text-xs uppercase text-gray-500">Dny od ukončení</dt>
+                                <dd class="text-gray-900">
+                                    {{ renewal.gapDays }} {{ renewal.gapDays == 1 ? 'den' : (renewal.gapDays < 5 ? 'dny' : 'dní') }}, asi {{ (renewal.gapAmountInHaler / 100)|number_format(0, ',', ' ') }} Kč. Nejsou v dluhu; při obnovení je můžete přičíst, nebo odpustit.
+                                </dd>
+                            </div>
+                        {% endif %}
+                    </dl>
+
+                    <p class="mt-4 text-sm text-gray-600">
+                        <span class="font-medium text-gray-700">Nechce pokračovat?</span>
+                        {% if renewal.vacateHold %}Počkejte na vyklizení jednotky; po vyklizení smažte blokaci v Nedostupnostech{% else %}Zkontrolujte, že je jednotka vyklizená{% endif %}{% if renewal.hasDebt %} a dluh vymáhejte upomínkou níže{% endif %}.
+                    </p>
+                </div>
+
+                <a href="{{ path('admin_onboarding', {obnovit: renewal.previousOrder.id}) }}" class="btn btn-primary" data-renewal-start>
+                    Obnovit pronájem
+                </a>
+            </div>
+        </div>
+    </div>
+{% endif %}

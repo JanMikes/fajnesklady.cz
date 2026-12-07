@@ -25,6 +25,8 @@ final readonly class AdminOnboardingCommand
      *                                                    customer chooses method + frequency at signing; $paymentMethod /
      *                                                    $paymentFrequency / $individualMonthlyAmount / $paidThroughDate /
      *                                                    $variableSymbolOverride are all null (standard ceník)
+     * @param ?Uuid             $renewalOfOrderId         renewal of a rental that ended without notice: the order whose
+     *                                                    terminated contract this continues (debt + vacate hold move over)
      */
     public function __construct(
         public string $email,
@@ -52,6 +54,7 @@ final readonly class AdminOnboardingCommand
         public ?string $uploadedContractPath = null,
         public ?int $debtInHaler = null,
         public bool $letCustomerChoosePayment = false,
+        public ?Uuid $renewalOfOrderId = null,
     ) {
     }
 }

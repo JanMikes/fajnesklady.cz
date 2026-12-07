@@ -756,6 +756,25 @@ class OrderRepository
             ->getOneOrNullResult();
     }
 
+    /**
+     * The renewal created from $previous that is still alive (not cancelled
+     * or expired) — at most one, the renewal handler refuses a second.
+     */
+    public function findLiveRenewalOf(Order $previous): ?Order
+    {
+        return $this->entityManager->createQueryBuilder()
+            ->select('o')
+            ->from(Order::class, 'o')
+            ->where('o.renewalOf = :previous')
+            ->andWhere('o.status NOT IN (:dead)')
+            ->setParameter('previous', $previous)
+            ->setParameter('dead', [OrderStatus::CANCELLED, OrderStatus::EXPIRED])
+            ->orderBy('o.createdAt', 'DESC')
+            ->setMaxResults(1)
+            ->getQuery()
+            ->getOneOrNullResult();
+    }
+
     public function findByVariableSymbol(string $variableSymbol): ?Order
     {
         $normalized = VariableSymbolGenerator::normalize($variableSymbol);

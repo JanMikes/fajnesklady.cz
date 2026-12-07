@@ -125,8 +125,11 @@ final readonly class ContractService
      * (2026-12-04: unit 4 Místek went straight to "available" after a
      * payment-failure termination). Admins can delete the block early from
      * the unavailability list once the unit is confirmed empty.
+     *
+     * Also re-applied when a rental renewal that had lifted this hold dies
+     * unsigned ({@see \App\Event\RevertDeadRenewalHandler}).
      */
-    private function holdStorageForVacating(Contract $contract, \DateTimeImmutable $now): void
+    public function holdStorageForVacating(Contract $contract, \DateTimeImmutable $now): void
     {
         $storage = $contract->storage;
         $start = $now->setTime(0, 0);
