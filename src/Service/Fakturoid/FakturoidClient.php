@@ -30,7 +30,7 @@ interface FakturoidClient
 
     /**
      * Invoice for the pre-existing onboarding debt (Order.onboardingDebtInHaler).
-     * The amount is gross (vč. DPH), taxed like rent — see createInvoice.
+     * The amount is the final amount paid, taxed like rent — see createInvoice.
      */
     public function createDebtInvoice(int $subjectId, Order $order, PaymentMethod $paidVia, ?string $goPayPaymentId): FakturoidInvoice;
 
@@ -46,7 +46,7 @@ interface FakturoidClient
      * Credit note (opravný daňový doklad) for a refund: a Fakturoid
      * "correction" document linked to $correctedInvoiceId (Fakturoid
      * back-links the original). $amount is the positive refunded sum in
-     * haléře (vč. DPH); the document itself carries it as a negative line.
+     * haléře (the final amount); the document itself carries it as a negative line.
      */
     public function createCreditNote(
         int $subjectId,

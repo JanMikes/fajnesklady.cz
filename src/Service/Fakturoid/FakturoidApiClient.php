@@ -120,7 +120,9 @@ final readonly class FakturoidApiClient implements FakturoidClient
         try {
             $response = $this->manager->getInvoicesProvider()->create([
                 'subject_id' => $subjectId,
-                // Prices in our system are gross (vč. DPH); Fakturoid must back-calculate VAT, not add it on top.
+                // Our prices are the final amount the customer pays. Mekmann is not a VAT payer, so
+                // $vatRate is 0 (FAKTUROID_VAT_RATE); were it ever registered, the amount must stay
+                // gross — Fakturoid back-calculates VAT from it instead of adding it on top.
                 'vat_price_mode' => 'from_total_with_vat',
                 // Our invoices are tax documents issued AFTER the money arrived. Without
                 // these two fields Fakturoid defaults the VS to the invoice number and the
@@ -185,7 +187,7 @@ final readonly class FakturoidApiClient implements FakturoidClient
         try {
             $response = $this->manager->getInvoicesProvider()->create([
                 'subject_id' => $subjectId,
-                // The debt amount is gross (vč. DPH); Fakturoid must back-calculate VAT, not add it on top.
+                // The debt amount is the final amount paid — same VAT convention as createInvoice().
                 'vat_price_mode' => 'from_total_with_vat',
                 ...$this->paidDocumentFields($order->variableSymbol, $paidVia, $goPayPaymentId),
                 'lines' => [
@@ -310,7 +312,9 @@ final readonly class FakturoidApiClient implements FakturoidClient
         try {
             $response = $this->manager->getInvoicesProvider()->create([
                 'subject_id' => $subjectId,
-                // Prices in our system are gross (vč. DPH); Fakturoid must back-calculate VAT, not add it on top.
+                // Our prices are the final amount the customer pays. Mekmann is not a VAT payer, so
+                // $vatRate is 0 (FAKTUROID_VAT_RATE); were it ever registered, the amount must stay
+                // gross — Fakturoid back-calculates VAT from it instead of adding it on top.
                 'vat_price_mode' => 'from_total_with_vat',
                 ...$this->paidDocumentFields($contract->order->variableSymbol, $paidVia, $goPayPaymentId),
                 'lines' => [
@@ -493,7 +497,7 @@ final readonly class FakturoidApiClient implements FakturoidClient
             'subject_id' => $subjectId,
             'number' => $invoice->invoiceNumber,
             'document_type' => 'partial_proforma', // Self-billing uses proforma until payment
-            // Prices in our system are gross (vč. DPH); Fakturoid must back-calculate VAT, not add it on top.
+            // Same VAT convention as createInvoice(): the amount is final, $vatRate is 0 for a non-payer.
             'vat_price_mode' => 'from_total_with_vat',
             'lines' => [
                 [

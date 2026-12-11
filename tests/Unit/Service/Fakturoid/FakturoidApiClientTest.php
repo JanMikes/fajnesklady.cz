@@ -281,6 +281,34 @@ class FakturoidApiClientTest extends TestCase
         $this->assertSame(21, $captured['lines'][0]['vat_rate']);
     }
 
+    /**
+     * Production config: Mekmann is not a VAT payer (FAKTUROID_VAT_RATE=0).
+     * Every document must carry 0 % and the full amount the customer paid,
+     * so no line ever states VAT (2026-12: 118 invoices went out at 21 %).
+     */
+    public function testNonVatPayerConfigIssuesEveryDocumentWithoutVat(): void
+    {
+        $user = $this->createUser();
+        $order = $this->createOrder($user);
+        $contract = $this->createContract($user);
+        $billingDate = new \DateTimeImmutable('2025-07-15');
+
+        $payloads = [
+            'invoice' => $this->captureCreatePayload(static fn (FakturoidApiClient $client): mixed => $client->createInvoice(123, $order, PaymentMethod::GOPAY, null), 0),
+            'debt' => $this->captureCreatePayload(static fn (FakturoidApiClient $client): mixed => $client->createDebtInvoice(123, $order, PaymentMethod::GOPAY, null), 0),
+            'recurring' => $this->captureCreatePayload(static fn (FakturoidApiClient $client): mixed => $client->createRecurringInvoice(123, $contract, 60000, $billingDate, PaymentMethod::GOPAY, null), 0),
+            'credit note' => $this->captureCreatePayload(static fn (FakturoidApiClient $client): mixed => $client->createCreditNote(123, 456, 60000, 'Vrácení platby', PaymentMethod::GOPAY, null, null), 0),
+        ];
+
+        foreach ($payloads as $document => $payload) {
+            $this->assertSame(0, $payload['lines'][0]['vat_rate'], $document);
+        }
+
+        $this->assertEquals(600, $payloads['invoice']['lines'][0]['unit_price']);
+        $this->assertEquals(600, $payloads['recurring']['lines'][0]['unit_price']);
+        $this->assertEquals(600, $payloads['credit note']['lines'][0]['unit_price']);
+    }
+
     public function testCreateFineInvoiceUsesZeroVatRate(): void
     {
         $user = $this->createUser();
@@ -373,7 +401,7 @@ class FakturoidApiClientTest extends TestCase
      *
      * @return array<string, mixed>
      */
-    private function captureCreatePayload(callable $action): array
+    private function captureCreatePayload(callable $action, int $vatRate = 21): array
     {
         $captured = [];
 
@@ -388,7 +416,7 @@ class FakturoidApiClientTest extends TestCase
         $manager = $this->createStub(FakturoidManager::class);
         $manager->method('getInvoicesProvider')->willReturn(new InvoicesProvider($dispatcher));
 
-        $client = new FakturoidApiClient($manager, new NullLogger(), 21);
+        $client = new FakturoidApiClient($manager, new NullLogger(), $vatRate);
 
         $action($client);
 

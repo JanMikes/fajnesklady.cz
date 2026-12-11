@@ -124,6 +124,10 @@ If we ever enable Apple Pay / Google Pay through GoPay, their official wordmarks
 
 ## Pricing & VAT
 
+- **Mekmann s.r.o. is NOT a VAT payer.** It is an *identifikovaná osoba* (MFČR registry, checked 2026-12-11). It has DIČ CZ11678631, but it must not charge or state VAT on domestic rent. Our prices are the final amount the customer pays.
+  - **Invoices:** the Fakturoid account `mekmann` has VAT mode `identified_person`, and `FAKTUROID_VAT_RATE=0` (Infisical prod + staging, `.env` default). Change these only together, and only after the accountant confirms a change of registration.
+  - **History:** until 2026-12-11, 118 invoices (2.7.–11.12.2026) went out at 21 % with VAT back-calculated. They were left as issued; correcting them is the accountant's call.
+  - **Labels:** the `vč. DPH` labels on the website and in e-mails stay, by the operator's decision of 2026-12-11. They are accurate because the price is final and no VAT is added. **Never** label a consumer price `bez DPH`: VOP VI.10 lets the landlord add VAT to prices shown "bez DPH".
 - Every customer-facing price is shown **with VAT** with the suffix `vč. DPH` next to the amount.
 - Currency is always rendered as `Kč` (not `CZK`).
 - Use the `price_with_vat` Twig macro in `templates/macros/price.html.twig`. Don't repeat the format inline; if the macro doesn't fit, extend it.
