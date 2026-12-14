@@ -27,6 +27,12 @@ else
     echo "== Skipping database migrations =="
 fi
 
-echo "== Setting 777 permission to var/ =="
 mkdir -p var/cache
-time chmod -R 777 var
+
+# Only in dev, where var/ is a bind mount. In the image var/ gets its permissions at build
+# time (Dockerfile): a recursive chmod here copies every cache file up into the new
+# container's overlay layer, which cost each container start and each cron run 25-40 s.
+if [[ "$ENVIRONMENT" == "dev" ]]; then
+    echo "== Setting 777 permission to var/ =="
+    chmod -R 777 var
+fi

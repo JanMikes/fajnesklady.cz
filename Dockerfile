@@ -15,10 +15,12 @@ COPY . .
 
 # Runs cache:clear + assets:install + importmap:install via Flex auto-scripts,
 # warming the prod container cache before the two console calls below.
-RUN composer install --no-dev --no-interaction --classmap-authoritative
-
-RUN bin/console tailwind:build
-RUN bin/console asset-map:compile
+# var/ is made writable in the same layer that fills it: a chmod in a layer of its own would
+# store the whole cache twice, and one at container start is slow (.docker/on-startup.sh).
+RUN composer install --no-dev --no-interaction --classmap-authoritative \
+    && bin/console tailwind:build \
+    && bin/console asset-map:compile \
+    && chmod -R 777 var
 
 ARG APP_VERSION
 ENV SENTRY_RELEASE="${APP_VERSION}"
