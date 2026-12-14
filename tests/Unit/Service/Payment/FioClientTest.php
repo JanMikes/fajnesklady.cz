@@ -8,9 +8,11 @@ use App\Service\Payment\FioApiUnavailable;
 use App\Service\Payment\FioClient;
 use FioApi\Exceptions\TooGreedyException;
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class FioClientTest extends TestCase
@@ -63,6 +65,45 @@ final class FioClientTest extends TestCase
         $this->expectException(TooGreedyException::class);
 
         $this->client(new Response(409, [], ''))->downloadTransactions(new \DateTimeImmutable('-1 day'), new \DateTimeImmutable());
+    }
+
+    /**
+     * FIO wants the token in the URL path and Guzzle quotes the URL in its messages. It ended up
+     * in the cron log and Loki (2026-10-25) — no failure may carry it, previous ones included.
+     */
+    #[DataProvider('provideFailures')]
+    public function testNoFailureCarriesTheToken(Response|\Throwable $answer): void
+    {
+        $failure = null;
+
+        try {
+            $this->client($answer)->downloadTransactions(new \DateTimeImmutable('-1 day'), new \DateTimeImmutable());
+        } catch (\Throwable $failure) {
+        }
+
+        self::assertNotNull($failure);
+        self::assertStringNotContainsString('test-token', (string) $failure);
+        self::assertNull($failure->getPrevious());
+        // Frames below our client have the URL among their arguments, which Sentry reports.
+        foreach (array_column($failure->getTrace(), 'class') as $class) {
+            self::assertDoesNotMatchRegularExpression('/^(FioApi|GuzzleHttp)\\\\/', $class);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{Response|\Throwable}>
+     */
+    public static function provideFailures(): iterable
+    {
+        $url = 'https://fioapi.fio.cz/v1/rest/periods/test-token/2026-10-22/2026-10-25/transactions.json';
+        $request = new Request('GET', $url);
+
+        yield 'unreachable' => [new ConnectException('cURL error 28: Failed to connect for '.$url, $request)];
+        yield 'connection dropped' => [new RequestException('cURL error 56: reset for '.$url, $request)];
+        yield 'rate limit' => [new Response(409)];
+        yield 'bad request' => [new Response(404)];
+        yield 'server error' => [new Response(500)];
+        yield 'maintenance' => [new Response(200, [], '')];
     }
 
     private function client(Response|\Throwable $answer): FioClient

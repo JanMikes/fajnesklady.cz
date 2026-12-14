@@ -24,8 +24,17 @@ final class FioApiUnavailable extends \RuntimeException
         ));
     }
 
-    public static function unreachable(\Throwable $previous): self
+    /**
+     * Takes text, not the original exception: FIO wants the API token in the URL path, so
+     * Guzzle's message and stack trace both carry it and must not travel along as `previous`.
+     */
+    public static function unreachable(string $redactedReason): self
     {
-        return new self(sprintf('FIO API je nedostupné: %s', $previous->getMessage()), 0, $previous);
+        return new self(sprintf('FIO API je nedostupné: %s', $redactedReason));
+    }
+
+    public static function failed(string $redactedReason): self
+    {
+        return new self(sprintf('FIO API selhalo: %s', $redactedReason));
     }
 }

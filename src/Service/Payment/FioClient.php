@@ -18,6 +18,7 @@ use Psr\Http\Message\ResponseInterface;
 final readonly class FioClient
 {
     public function __construct(
+        #[\SensitiveParameter]
         private string $fioApiToken,
         // Test seam: a Guzzle handler (e.g. MockHandler) instead of real HTTP.
         private mixed $httpHandler = null,
@@ -69,8 +70,8 @@ final readonly class FioClient
 
         try {
             $transactionList = $downloader->downloadFromTo($from, $to);
-        } catch (ConnectException $e) {
-            throw FioApiUnavailable::unreachable($e);
+        } catch (\Throwable $e) {
+            throw $this->withoutToken($e);
         }
 
         $result = [];
@@ -90,6 +91,23 @@ final readonly class FioClient
         }
 
         return $result;
+    }
+
+    /**
+     * FIO takes the API token in the URL path, so whatever is thrown below this class has it in
+     * its message, its previous exception or its stack trace arguments — and from there in the
+     * cron log, Loki, Sentry and the audit log. Always a NEW exception, never `previous`.
+     */
+    private function withoutToken(\Throwable $e): TooGreedyException|FioApiUnavailable
+    {
+        $message = str_replace([$this->fioApiToken, rawurlencode($this->fioApiToken)], '***', $e->getMessage());
+
+        return match (true) {
+            $e instanceof TooGreedyException => new TooGreedyException($message, $e->getCode()),
+            $e instanceof FioApiUnavailable => new FioApiUnavailable($message, $e->getCode()),
+            $e instanceof ConnectException => FioApiUnavailable::unreachable($message),
+            default => FioApiUnavailable::failed(sprintf('%s: %s', $e::class, $message)),
+        };
     }
 
     private function formatAccount(?string $accountNumber, ?string $bankCode): ?string
