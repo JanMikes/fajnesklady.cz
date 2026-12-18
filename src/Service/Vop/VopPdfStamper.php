@@ -6,7 +6,7 @@ namespace App\Service\Vop;
 
 use App\Service\DocumentPdfConverter;
 use Psr\Log\LoggerInterface;
-use setasign\Fpdi\Tcpdf\Fpdi;
+use setasign\Fpdi\Fpdi;
 use Symfony\Component\Process\Process;
 
 /**
@@ -15,6 +15,11 @@ use Symfony\Component\Process\Process;
  * stamps the order's signature PNG at the bottom-left of every body
  * page. The last $skipLastPages pages stay clean — those are the form
  * annexes (withdrawal / complaint) that the customer fills in themselves.
+ *
+ * FPDI runs on the plain FPDF backend (setasign/fpdf), not TCPDF: every TCPDF
+ * 6.x carries advisory GHSA-w76r-cf73-c2vx and the setasign/fpdi-tcpdf bridge
+ * is abandoned and pinned to tcpdf ^6. Stamping needs only page import + one
+ * PNG (with alpha), which FPDF does natively.
  */
 readonly class VopPdfStamper
 {
@@ -108,11 +113,9 @@ readonly class VopPdfStamper
     private function stampPdf(string $pdfPath, string $signaturePath): string
     {
         $pdf = new Fpdi();
-        $pdf->setPrintHeader(false);
-        $pdf->setPrintFooter(false);
-        // TCPDF would otherwise clip the signature image and silently spill
-        // onto a new page when stamping near the bottom margin.
-        $pdf->setAutoPageBreak(false, 0);
+        // The signature is stamped near the bottom margin; never let the
+        // library break onto a new page there.
+        $pdf->SetAutoPageBreak(false, 0);
 
         $pageCount = $pdf->setSourceFile($pdfPath);
         $stampUntil = max(0, $pageCount - $this->skipLastPages);
@@ -146,7 +149,7 @@ readonly class VopPdfStamper
             }
         }
 
-        return $pdf->Output('', 'S');
+        return $pdf->Output('S');
     }
 
     private function makeWhiteTransparent(string $signaturePath): ?string

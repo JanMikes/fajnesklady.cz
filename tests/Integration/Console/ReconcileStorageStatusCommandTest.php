@@ -39,7 +39,7 @@ class ReconcileStorageStatusCommandTest extends KernelTestCase
     {
         $storage = $this->createDriftedStorage('RECON-1', StorageStatus::MANUALLY_UNAVAILABLE);
 
-        $this->runCommand();
+        $this->runReconcileCommand();
 
         $this->entityManager->refresh($storage);
         self::assertSame(StorageStatus::AVAILABLE, $storage->status);
@@ -53,7 +53,7 @@ class ReconcileStorageStatusCommandTest extends KernelTestCase
     {
         $storage = $this->createDriftedStorage('RECON-2', StorageStatus::OCCUPIED);
 
-        $tester = $this->runCommand();
+        $tester = $this->runReconcileCommand();
 
         $this->entityManager->refresh($storage);
         self::assertSame(StorageStatus::AVAILABLE, $storage->status);
@@ -83,7 +83,7 @@ class ReconcileStorageStatusCommandTest extends KernelTestCase
         return $storage;
     }
 
-    private function runCommand(): CommandTester
+    private function runReconcileCommand(): CommandTester
     {
         $command = $this->application->find('app:reconcile-storage-status');
         $tester = new CommandTester($command);

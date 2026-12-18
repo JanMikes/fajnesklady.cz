@@ -38,12 +38,12 @@ final readonly class GoPayApiClient implements GoPayClient
             $notificationUrl,
         ));
 
-        $this->assertSuccess($response);
+        $json = $this->successJson($response);
 
         return new GoPayPayment(
-            id: (string) $response->json['id'],
-            gwUrl: $response->json['gw_url'],
-            state: $response->json['state'],
+            id: (string) $json['id'],
+            gwUrl: $json['gw_url'],
+            state: $json['state'],
         );
     }
 
@@ -91,12 +91,12 @@ final readonly class GoPayApiClient implements GoPayClient
 
         $response = $this->gopay->createPayment($paymentData);
 
-        $this->assertSuccess($response);
+        $json = $this->successJson($response);
 
         return new GoPayPayment(
-            id: (string) $response->json['id'],
-            gwUrl: $response->json['gw_url'],
-            state: $response->json['state'],
+            id: (string) $json['id'],
+            gwUrl: $json['gw_url'],
+            state: $json['state'],
         );
     }
 
@@ -109,12 +109,12 @@ final readonly class GoPayApiClient implements GoPayClient
             'order_description' => $description,
         ]);
 
-        $this->assertSuccess($response);
+        $json = $this->successJson($response);
 
         return new GoPayPayment(
-            id: (string) $response->json['id'],
-            gwUrl: $response->json['gw_url'] ?? '',
-            state: $response->json['state'],
+            id: (string) $json['id'],
+            gwUrl: $json['gw_url'] ?? '',
+            state: $json['state'],
         );
     }
 
@@ -127,13 +127,13 @@ final readonly class GoPayApiClient implements GoPayClient
     public function getStatus(string $paymentId): GoPayPaymentStatus
     {
         $response = $this->gopay->getStatus($paymentId);
-        $this->assertSuccess($response);
+        $json = $this->successJson($response);
 
         return new GoPayPaymentStatus(
-            id: (string) $response->json['id'],
-            state: $response->json['state'],
-            parentId: isset($response->json['parent_id']) ? (string) $response->json['parent_id'] : null,
-            amount: isset($response->json['amount']) ? (int) $response->json['amount'] : null,
+            id: (string) $json['id'],
+            state: $json['state'],
+            parentId: isset($json['parent_id']) ? (string) $json['parent_id'] : null,
+            amount: isset($json['amount']) ? (int) $json['amount'] : null,
         );
     }
 
@@ -221,5 +221,22 @@ final readonly class GoPayApiClient implements GoPayClient
         if (!$response->hasSucceed()) {
             throw new GoPayException(sprintf('GoPay API error: %s', json_encode($response->json, JSON_THROW_ON_ERROR)), (int) $response->statusCode);
         }
+    }
+
+    /**
+     * Asserts success and returns the decoded body. The SDK (>= 1.12) types
+     * Response::$json as nullable: null when the body is not valid JSON.
+     *
+     * @return array<mixed>
+     */
+    private function successJson(Response $response): array
+    {
+        $this->assertSuccess($response);
+
+        if (null === $response->json) {
+            throw new GoPayException('GoPay API returned a body that is not valid JSON.', (int) $response->statusCode);
+        }
+
+        return $response->json;
     }
 }

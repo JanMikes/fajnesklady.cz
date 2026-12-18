@@ -51,7 +51,7 @@ class IssueMissingInvoicesCommandTest extends KernelTestCase
         $this->entityManager->remove($existingInvoice);
         $this->entityManager->flush();
 
-        $tester = $this->runCommand();
+        $tester = $this->runIssueCommand();
 
         $tester->assertCommandIsSuccessful();
         $this->entityManager->clear();
@@ -75,7 +75,7 @@ class IssueMissingInvoicesCommandTest extends KernelTestCase
 
         $this->setPaidAtViaSql($order, new \DateTimeImmutable('2025-06-15 11:55:00'));
 
-        $tester = $this->runCommand();
+        $tester = $this->runIssueCommand();
 
         $tester->assertCommandIsSuccessful();
         $this->entityManager->clear();
@@ -98,7 +98,7 @@ class IssueMissingInvoicesCommandTest extends KernelTestCase
         $order->setPaymentMethod(PaymentMethod::EXTERNAL);
         $this->entityManager->flush();
 
-        $this->runCommand()->assertCommandIsSuccessful();
+        $this->runIssueCommand()->assertCommandIsSuccessful();
         $this->entityManager->clear();
 
         $refreshed = $this->getOrder(OrderFixtures::REF_ORDER_COMPLETED);
@@ -117,7 +117,7 @@ class IssueMissingInvoicesCommandTest extends KernelTestCase
         $originalInvoiceId = $this->invoiceRepository->findByOrder($order)?->id;
         $this->assertNotNull($originalInvoiceId, 'Sanity: fixture order should start with an invoice.');
 
-        $this->runCommand()->assertCommandIsSuccessful();
+        $this->runIssueCommand()->assertCommandIsSuccessful();
         $this->entityManager->clear();
 
         $refreshed = $this->getOrder(OrderFixtures::REF_ORDER_COMPLETED);
@@ -139,7 +139,7 @@ class IssueMissingInvoicesCommandTest extends KernelTestCase
         $order = $this->getOrder(OrderFixtures::REF_ORDER_COMPLETED);
         $this->setKindViaSql('2025-0001', InvoiceKind::ONBOARDING_DEBT);
 
-        $this->runCommand()->assertCommandIsSuccessful();
+        $this->runIssueCommand()->assertCommandIsSuccessful();
         $this->entityManager->clear();
 
         $firstPayment = $this->invoiceRepository->findFirstPaymentInvoice($this->getOrder(OrderFixtures::REF_ORDER_COMPLETED));
@@ -155,7 +155,7 @@ class IssueMissingInvoicesCommandTest extends KernelTestCase
         // trigger a duplicate first-payment invoice.
         $this->setKindViaSql('2025-0001', null);
 
-        $this->runCommand()->assertCommandIsSuccessful();
+        $this->runIssueCommand()->assertCommandIsSuccessful();
         $this->entityManager->clear();
 
         $count = (int) $this->entityManager->createQueryBuilder()
@@ -177,7 +177,7 @@ class IssueMissingInvoicesCommandTest extends KernelTestCase
         $this->entityManager->clear();
     }
 
-    private function runCommand(): CommandTester
+    private function runIssueCommand(): CommandTester
     {
         $tester = new CommandTester($this->application->find('app:issue-missing-invoices'));
         $tester->execute([]);
